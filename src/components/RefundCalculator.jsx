@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Printer,
   Send,
@@ -895,93 +896,97 @@ export function RefundCalculator({ petitioner, existingClaim, onClaimSaved }) {
         </form>
       )}
 
-      {/* Submit Confirmation Modal */}
-      {showSubmitModal && (
-        <div className="no-print fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="modal-enter max-w-md w-full bg-white dark:bg-[#0c101a] border border-slate-200 dark:border-slate-800 rounded-xl p-6 shadow-2xl space-y-4">
-            <div className="flex items-center gap-2.5 text-saffron-500">
-              <ShieldAlert className="w-5 h-5" />
-              <h3 className="font-bold text-base text-slate-900 dark:text-white">
-                Confirm Final Submission
-              </h3>
-            </div>
-
-            <div className="rounded-xl bg-slate-50 dark:bg-[#07080d] border border-slate-200 dark:border-slate-800 p-3.5 space-y-1.5 text-xs">
-              <div className="flex justify-between">
-                <span className="text-slate-500">Total Excess Amount:</span>
-                <span className="font-bold text-saffron-500">{inr(summary.grossRefundable)}</span>
+      {/* Submit Confirmation Modal (Portaled to document.body to cover sticky header) */}
+      {showSubmitModal &&
+        createPortal(
+          <div className="no-print fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 pb-[calc(1rem+env(safe-area-inset-bottom,0px))]">
+            <div className="modal-enter max-w-md w-full max-h-[90dvh] overflow-y-auto overscroll-contain bg-white dark:bg-[#0c101a] border border-slate-200 dark:border-slate-800 rounded-xl p-6 shadow-2xl space-y-4">
+              <div className="flex items-center gap-2.5 text-saffron-500">
+                <ShieldAlert className="w-5 h-5" />
+                <h3 className="font-bold text-base text-slate-900 dark:text-white">
+                  Confirm Final Submission
+                </h3>
               </div>
-              <div className="flex justify-between">
-                <span className="text-slate-500">Net Remainder Eligible:</span>
-                <span className="font-bold text-slate-900 dark:text-white">{inr(summary.netCashRefundDue)}</span>
+
+              <div className="rounded-xl bg-slate-50 dark:bg-[#07080d] border border-slate-200 dark:border-slate-800 p-3.5 space-y-1.5 text-xs">
+                <div className="flex justify-between">
+                  <span className="text-slate-500">Total Excess Amount:</span>
+                  <span className="tabular-nums font-bold text-saffron-500">{inr(summary.grossRefundable)}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-500">Net Remainder Eligible:</span>
+                  <span className="tabular-nums font-bold text-slate-900 dark:text-white">{inr(summary.netCashRefundDue)}</span>
+                </div>
+                <div className="flex justify-between pt-1 border-t border-slate-200 dark:border-slate-800">
+                  <span className="text-slate-500">Bank Account:</span>
+                  <span className="tabular-nums font-semibold text-slate-900 dark:text-white">
+                    {bank.accountNumber.replace(/\s+/g, '')} ({bank.ifsc.trim().toUpperCase()})
+                  </span>
+                </div>
               </div>
-              <div className="flex justify-between pt-1 border-t border-slate-200 dark:border-slate-800">
-                <span className="text-slate-500">Bank Account:</span>
-                <span className="font-semibold text-slate-900 dark:text-white">
-                  {bank.accountNumber.replace(/\s+/g, '')} ({bank.ifsc.trim().toUpperCase()})
-                </span>
+
+              <p className="text-xs text-slate-600 dark:text-slate-300">
+                Once submitted, your claim and bank details will be <strong>permanently locked</strong> to your account and cannot be edited without contacting the Core 0 Legal Team to reset your record.
+              </p>
+
+              <div className="flex justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setShowSubmitModal(false)}
+                  className="btn-press px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-semibold"
+                >
+                  Go Back &amp; Review
+                </button>
+                <button
+                  type="button"
+                  onClick={executeSubmit}
+                  className="btn-press px-4 py-2 rounded-xl bg-saffron-500 hover:bg-saffron-600 text-white text-xs font-semibold"
+                >
+                  Yes, Finalize &amp; Submit
+                </button>
               </div>
             </div>
+          </div>,
+          document.body
+        )}
 
-            <p className="text-xs text-slate-600 dark:text-slate-300">
-              Once submitted, your claim and bank details will be <strong>permanently locked</strong> to your account and cannot be edited without contacting the Core 0 Legal Team to reset your record.
-            </p>
-
-            <div className="flex justify-end gap-2 pt-1">
-              <button
-                type="button"
-                onClick={() => setShowSubmitModal(false)}
-                className="px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-semibold"
-              >
-                Go Back &amp; Review
-              </button>
-              <button
-                type="button"
-                onClick={executeSubmit}
-                className="px-4 py-2 rounded-xl bg-saffron-500 hover:bg-saffron-600 text-white text-xs font-semibold"
-              >
-                Yes, Finalize &amp; Submit
-              </button>
+      {/* Edit Confirmation Modal (Portaled to document.body to cover sticky header) */}
+      {showEditModal &&
+        createPortal(
+          <div className="no-print fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 pb-[calc(1rem+env(safe-area-inset-bottom,0px))]">
+            <div className="modal-enter max-w-md w-full max-h-[90dvh] overflow-y-auto overscroll-contain bg-white dark:bg-[#0c101a] border border-slate-200 dark:border-slate-800 rounded-xl p-6 shadow-2xl space-y-4">
+              <div className="flex items-center gap-2.5 text-amber-500">
+                <ShieldAlert className="w-5 h-5" />
+                <h3 className="font-bold text-base text-slate-900 dark:text-white">
+                  Confirm Manual Editing
+                </h3>
+              </div>
+              <p className="text-sm text-slate-600 dark:text-slate-300">
+                The amounts shown in the ledger were <strong>automatically parsed from your uploaded BCREC fee receipts</strong>. Editing should only be done if there is a genuine discrepancy or parsing error, and you will be required to state your reason before submitting.
+              </p>
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setShowEditModal(false)}
+                  className="btn-press px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-semibold"
+                >
+                  Keep Parsed Values
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsEditing(true);
+                    setShowEditModal(false);
+                  }}
+                  className="btn-press px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-semibold"
+                >
+                  Enable Editing
+                </button>
+              </div>
             </div>
-          </div>
-        </div>
-      )}
-
-      {/* Edit Confirmation Modal */}
-      {showEditModal && (
-        <div className="no-print fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="modal-enter max-w-md w-full bg-white dark:bg-[#0c101a] border border-slate-200 dark:border-slate-800 rounded-xl p-6 shadow-2xl space-y-4">
-            <div className="flex items-center gap-2.5 text-amber-500">
-              <ShieldAlert className="w-5 h-5" />
-              <h3 className="font-bold text-base text-slate-900 dark:text-white">
-                Confirm Manual Editing
-              </h3>
-            </div>
-            <p className="text-sm text-slate-600 dark:text-slate-300">
-              The amounts shown in the ledger were <strong>automatically parsed from your uploaded BCREC fee receipts</strong>. Editing should only be done if there is a genuine discrepancy or parsing error, and you will be required to state your reason before submitting.
-            </p>
-            <div className="flex justify-end gap-2 pt-2">
-              <button
-                type="button"
-                onClick={() => setShowEditModal(false)}
-                className="px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-semibold"
-              >
-                Keep Parsed Values
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setIsEditing(true);
-                  setShowEditModal(false);
-                }}
-                className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-semibold"
-              >
-                Enable Editing
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+          </div>,
+          document.body
+        )}
 
       {/* Print-Only Signature Block */}
       {isLocked && (

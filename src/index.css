@@ -9,10 +9,14 @@
 @layer base {
   html {
     font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
+    -webkit-tap-highlight-color: transparent;
+    -webkit-text-size-adjust: 100%;
+    overscroll-behavior: none;
   }
 
   body {
     caret-color: #f97316;
+    overscroll-behavior: none;
     background-image:
       linear-gradient(to right, rgba(148, 163, 184, 0.06) 1px, transparent 1px),
       linear-gradient(to bottom, rgba(148, 163, 184, 0.06) 1px, transparent 1px);
@@ -23,6 +27,28 @@
     background-image:
       linear-gradient(to right, rgba(148, 163, 184, 0.04) 1px, transparent 1px),
       linear-gradient(to bottom, rgba(148, 163, 184, 0.04) 1px, transparent 1px);
+  }
+
+  button,
+  a,
+  [role='button'],
+  label {
+    touch-action: manipulation;
+  }
+
+  button,
+  [role='button'] {
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
+  }
+
+  @media (pointer: coarse) {
+    input,
+    textarea,
+    select {
+      font-size: 16px !important;
+    }
   }
 
   ::selection {
@@ -80,14 +106,16 @@
 }
 
 [data-enter] {
-  animation: pageEnter 220ms var(--ease-out) forwards;
+  animation: pageEnter 220ms var(--ease-out);
 }
 
 .card-lift {
   transition: transform 180ms var(--ease-out), border-color 180ms ease;
 }
-.card-lift:hover {
-  transform: translateY(-2px);
+@media (hover: hover) and (pointer: fine) {
+  .card-lift:hover {
+    transform: translateY(-2px);
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

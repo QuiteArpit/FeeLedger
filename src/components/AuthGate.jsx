@@ -86,6 +86,9 @@ export function LoginCard({ onSuccess }) {
             </label>
             <input
               type="text"
+              inputMode="numeric"
+              autoCapitalize="none"
+              autoCorrect="off"
               required
               value={roll}
               onChange={(e) => setRoll(e.target.value)}
@@ -101,6 +104,7 @@ export function LoginCard({ onSuccess }) {
             <div className="relative">
               <input
                 type={showPassword ? 'text' : 'password'}
+                autoComplete="current-password"
                 required
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
