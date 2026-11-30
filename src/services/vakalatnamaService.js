@@ -9,6 +9,7 @@ import {
 } from 'firebase/firestore';
 import { signInWithEmailAndPassword } from 'firebase/auth';
 import { auth, db } from '../firebase.js';
+export { resolveAdminRole } from '../constants/roles.js';
 
 /**
  * Strictly READ-ONLY service against existing core0-legal Firestore collections.
@@ -157,6 +158,17 @@ export async function loadPetitionerProfile(firebaseUser) {
   return null;
 }
 
+const ROMAN_MAP = { i: 1, ii: 2, iii: 3, iv: 4, v: 5, vi: 6, vii: 7, viii: 8, ix: 9, x: 10 };
+
+function phaseSortKey(name = '') {
+  const s = String(name).trim().toLowerCase();
+  const numMatch = s.match(/(\d+)/);
+  if (numMatch) return Number(numMatch[1]);
+  const romanMatch = s.match(/\b(x|ix|viii|vii|vi|v|iv|iii|ii|i)\b/);
+  if (romanMatch) return ROMAN_MAP[romanMatch[1]] || 999;
+  return 999;
+}
+
 /**
  * Evaluates phase-wise contribution clearance and defaulter status
  * mirroring portal/client.js _getFinancialDetailsImpl().
@@ -228,6 +240,13 @@ export function evaluatePetitionerEligibility(userRecord) {
     });
   }
 
+  phases.sort((a, b) => {
+    const ka = phaseSortKey(a.id);
+    const kb = phaseSortKey(b.id);
+    if (ka !== kb) return ka - kb;
+    return a.id.localeCompare(b.id, undefined, { numeric: true, sensitivity: 'base' });
+  });
+
   // Fallback if user has no nested collections object
   if (Object.keys(realCollections).length === 0) {
     totalPaid = Number(userRecord.amountPaid || 0);
@@ -258,32 +277,6 @@ export function evaluatePetitionerEligibility(userRecord) {
       ? `Pending contribution dues of ₹${netDue.toLocaleString('en-IN')} detected.`
       : null,
   };
-}
-
-/**
- * Mirrors portal/client.js resolvePortalUserHierarchyRole().
- */
-export function resolveAdminRole(userRecord) {
-  if (!userRecord) return 'student';
-  const email = String(userRecord.email || '').toLowerCase().trim();
-  const rolls = [userRecord.collegeRoll, userRecord.universityRoll, userRecord.rollNo]
-    .filter(Boolean)
-    .map((r) => String(r).toLowerCase().trim());
-  const role = String(userRecord.role || '').toLowerCase().trim();
-
-  if (
-    email === 'core0legalteam@gmail.com' ||
-    rolls.includes('2303115') ||
-    role === 'super admin' ||
-    role === 'owner' ||
-    role.includes('founder')
-  ) {
-    return 'founder';
-  }
-  if (role === 'core 0 admin' || role === 'admin' || role === 'core0_admin') {
-    return 'admin';
-  }
-  return 'student';
 }
 
 export async function fetchExistingClaim(uid) {

@@ -1,11 +1,61 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import admin from 'firebase-admin';
+import { isAdminRole } from '../../src/constants/roles.js';
+
+function loadServiceAccountCredential() {
+  // 1. Prefer local git-ignored service-account JSON file if present (avoids .env escaping issues)
+  const cwd = process.cwd();
+  const localJson = fs
+    .readdirSync(cwd)
+    .find((f) => /firebase-adminsdk|serviceAccount/i.test(f) && f.endsWith('.json'));
+  if (localJson) {
+    const cred = JSON.parse(fs.readFileSync(path.join(cwd, localJson), 'utf8'));
+    if (cred.private_key && typeof cred.private_key === 'string') {
+      cred.private_key = cred.private_key.replace(/\\n/g, '\n');
+    }
+    return cred;
+  }
+
+  // 2. Otherwise use FIREBASE_SERVICE_ACCOUNT_JSON (for Vercel / production env)
+  let raw = (process.env.FIREBASE_SERVICE_ACCOUNT_JSON || '').trim();
+  if ((raw.startsWith("'") && raw.endsWith("'")) || (raw.startsWith('"') && raw.endsWith('"'))) {
+    raw = raw.slice(1, -1).trim();
+  }
+  if (raw && raw.endsWith('.json') && fs.existsSync(raw)) {
+    raw = fs.readFileSync(raw, 'utf8');
+  }
+  if (!raw) return null;
+
+  if (!raw.startsWith('{')) {
+    try {
+      const decoded = Buffer.from(raw, 'base64').toString('utf8').trim();
+      if (decoded.startsWith('{')) raw = decoded;
+    } catch {
+      // fall through
+    }
+  }
+
+  let cred;
+  try {
+    cred = JSON.parse(raw);
+  } catch {
+    throw new Error(
+      'Invalid FIREBASE_SERVICE_ACCOUNT_JSON. Paste single-line JSON in Vercel or place *firebase-adminsdk*.json in the project root.'
+    );
+  }
+
+  if (cred.private_key && typeof cred.private_key === 'string') {
+    cred.private_key = cred.private_key.replace(/\\n/g, '\n');
+  }
+  return cred;
+}
 
 function initAdmin() {
   if (admin.apps.length > 0) return admin.app();
 
-  const raw = process.env.FIREBASE_SERVICE_ACCOUNT_JSON;
-  if (raw) {
-    const cred = JSON.parse(raw);
+  const cred = loadServiceAccountCredential();
+  if (cred) {
     return admin.initializeApp({
       credential: admin.credential.cert(cred),
       projectId: cred.project_id || 'core0-legal',
@@ -60,20 +110,5 @@ export async function loadPetitionerByUid(db, uid, email) {
 }
 
 export function isAdminUser(userRecord, decodedToken) {
-  const email = String(userRecord?.email || decodedToken?.email || '').toLowerCase().trim();
-  const role = String(userRecord?.role || '').toLowerCase().trim();
-  const rolls = [userRecord?.collegeRoll, userRecord?.universityRoll, userRecord?.rollNo]
-    .filter(Boolean)
-    .map((r) => String(r).toLowerCase().trim());
-
-  return (
-    email === 'core0legalteam@gmail.com' ||
-    rolls.includes('2303115') ||
-    role === 'super admin' ||
-    role === 'owner' ||
-    role.includes('founder') ||
-    role === 'core 0 admin' ||
-    role === 'admin' ||
-    role === 'core0_admin'
-  );
+  return isAdminRole(userRecord, decodedToken);
 }

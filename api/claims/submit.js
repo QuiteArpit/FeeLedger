@@ -1,4 +1,4 @@
-import { calculateRefundSummary, mapDeptToStreamGroup } from '../../src/constants/feeTables.js';
+import { calculateRefundSummary, computeEditDiff, mapDeptToStreamGroup } from '../../src/constants/feeTables.js';
 import { evaluatePetitionerEligibility } from '../../src/services/vakalatnamaService.js';
 import {
   getAdminServices,
@@ -6,7 +6,29 @@ import {
   verifyBearerToken,
 } from '../_lib/firebaseAdmin.js';
 
-function validateBankDetails(bank = {}) {
+const ALLOWED_SEMS = new Set(['2', '3', '4', '5', '6', '7', '8']);
+
+export function sanitizeVerifiedReceipts(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const clean = {};
+  for (const [key, val] of Object.entries(raw)) {
+    if (!ALLOWED_SEMS.has(String(key)) || !val || typeof val !== 'object' || Array.isArray(val)) {
+      continue;
+    }
+    clean[String(key)] = {
+      receiptNo: String(val.receiptNo || '').slice(0, 64),
+      status: String(val.status || '').slice(0, 32),
+      academicPaid: Math.max(0, Math.min(500000, Math.round(Number(val.academicPaid) || 0))),
+      finePaid: Math.max(0, Math.min(100000, Math.round(Number(val.finePaid) || 0))),
+      arrearPaid: Math.max(0, Math.min(300000, Math.round(Number(val.arrearPaid) || 0))),
+      hostelExcluded: Math.max(0, Math.min(500000, Math.round(Number(val.hostelExcluded) || 0))),
+      fromCombined: val.fromCombined ? String(val.fromCombined).slice(0, 32) : null,
+    };
+  }
+  return clean;
+}
+
+export function validateBankDetails(bank = {}) {
   const accountName = String(bank.accountName || '').trim();
   const accountNumber = String(bank.accountNumber || '').replace(/\s+/g, '');
   const confirmAccountNumber = String(bank.confirmAccountNumber || '').replace(/\s+/g, '');
@@ -48,11 +70,12 @@ export default async function handler(req, res) {
       return res.status(403).json({ error: eligibility.reason || 'Pending dues detected.' });
     }
 
-    const claimRef = db.collection('fee_refund_claims').doc(decoded.uid);
-    const existing = await claimRef.get();
-    if (existing.exists) {
-      return res.status(409).json({
-        error: 'Your claim has already been submitted and locked. Contact the Core 0 team if you need a reset.',
+    const rawDept = String(
+      userRecord.department || userRecord.dept || userRecord.branch || ''
+    ).trim();
+    if (!rawDept) {
+      return res.status(400).json({
+        error: 'Department/Branch is missing on your Vakalatnama profile. Contact the Core 0 team.',
       });
     }
 
@@ -61,18 +84,20 @@ export default async function handler(req, res) {
       bankDetails: rawBank,
       wasEdited = false,
       editReason = '',
-      verifiedReceipts = {},
+      verifiedReceipts: rawReceipts = {},
     } = req.body || {};
 
-    if (wasEdited && !String(editReason || '').trim()) {
-      return res.status(400).json({ error: 'Please provide a reason for editing the parsed amounts.' });
-    }
-
-    const branchGroup = mapDeptToStreamGroup(
-      userRecord.department || userRecord.dept || userRecord.branch
-    );
+    const verifiedReceipts = sanitizeVerifiedReceipts(rawReceipts);
+    const branchGroup = mapDeptToStreamGroup(rawDept);
     const bankDetails = validateBankDetails(rawBank);
     const summary = calculateRefundSummary(branchGroup, semesterInputs);
+    const editDiff = computeEditDiff(summary.breakdown, verifiedReceipts);
+    const exceedsMasterRevised = summary.breakdown.some((r) => r.actualPaid > r.revisedFee);
+    const actuallyEdited = editDiff.list.length > 0 || exceedsMasterRevised || Boolean(wasEdited);
+
+    if (actuallyEdited && !String(editReason || '').trim()) {
+      return res.status(400).json({ error: 'Please provide a reason for editing the parsed amounts.' });
+    }
 
     const email =
       userRecord.email || userRecord.Email || userRecord['Contact Email'] || decoded.email || '';
@@ -83,19 +108,30 @@ export default async function handler(req, res) {
       email,
       universityRoll: userRecord.universityRoll || userRecord.rollNo || '',
       collegeRoll: userRecord.collegeRoll || '',
-      department: userRecord.department || userRecord.dept || userRecord.branch || '',
+      department: rawDept,
       ...summary,
       bankDetails,
-      wasEdited: Boolean(wasEdited),
-      editReason: wasEdited ? String(editReason).trim() : '',
+      wasEdited: actuallyEdited,
+      editReason: actuallyEdited ? String(editReason).trim() : '',
+      editDiff: editDiff.list,
       verifiedReceipts,
       adjustmentStatus: 'PENDING',
       submittedAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     };
 
-    // Writes ONLY to isolated fee_refund_claims collection
-    await claimRef.set(claimDoc);
+    // Atomic create prevents double-submit races; writes ONLY to fee_refund_claims
+    const claimRef = db.collection('fee_refund_claims').doc(decoded.uid);
+    try {
+      await claimRef.create(claimDoc);
+    } catch (createErr) {
+      if (createErr?.code === 6 || /ALREADY_EXISTS/i.test(createErr?.message || '')) {
+        return res.status(409).json({
+          error: 'Your claim has already been submitted and locked. Contact the Core 0 team if you need a reset.',
+        });
+      }
+      throw createErr;
+    }
 
     return res.status(200).json({ ok: true, claim: claimDoc });
   } catch (err) {

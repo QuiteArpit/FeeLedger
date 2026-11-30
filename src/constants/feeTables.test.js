@@ -3,6 +3,7 @@ import {
   PAYMENT_STATUS,
   buildDefaultSemesterInputs,
   calculateRefundSummary,
+  computeEditDiff,
   mapDeptToStreamGroup,
 } from './feeTables.js';
 
@@ -91,5 +92,20 @@ describe('calculateRefundSummary', () => {
     expect(res.adjustedForSeventhSem).toBe(25575);
     expect(res.remainingSeventhSemPayable).toBe(49750 - 25575);
     expect(res.netCashRefundDue).toBe(0);
+  });
+
+  it('tracks per-semester edited fields and clears diff when reverted to parsed values', () => {
+    const verified = {
+      4: { status: PAYMENT_STATUS.PAID_ORIGINAL, academicPaid: 47550, finePaid: 5000, arrearPaid: 0 },
+    };
+    const edited = [{ sem: 4, status: PAYMENT_STATUS.PAID_ORIGINAL, actualPaid: 47550, finePaid: 6000, arrearPaid: 0 }];
+    const diff1 = computeEditDiff(edited, verified);
+    expect(diff1.bySem[4]).toEqual(['finePaid']);
+    expect(diff1.list[0].changes[0]).toEqual({ field: 'finePaid', from: 5000, to: 6000 });
+
+    const reverted = [{ sem: 4, status: PAYMENT_STATUS.PAID_ORIGINAL, actualPaid: 47550, finePaid: 5000, arrearPaid: 0 }];
+    const diff2 = computeEditDiff(reverted, verified);
+    expect(diff2.bySem[4]).toBeUndefined();
+    expect(diff2.list).toEqual([]);
   });
 });

@@ -52,6 +52,17 @@ describe('evaluatePetitionerEligibility', () => {
     expect(res.eligible).toBe(false);
     expect(res.netDue).toBe(200);
   });
+  it('sorts phases in natural ascending sequence regardless of Firestore key order', () => {
+    const res = evaluatePetitionerEligibility({
+      collections: {
+        Phase_3: { summary: { totalRequired: 100 }, installments: [{ amountPaid: 100, status: 'success' }] },
+        Phase_10: { summary: { totalRequired: 100 }, installments: [{ amountPaid: 100, status: 'success' }] },
+        Phase_1: { summary: { totalRequired: 100 }, installments: [{ amountPaid: 100, status: 'success' }] },
+        Phase_2: { summary: { totalRequired: 100 }, installments: [{ amountPaid: 100, status: 'success' }] },
+      },
+    });
+    expect(res.phases.map((p) => p.id)).toEqual(['Phase_1', 'Phase_2', 'Phase_3', 'Phase_10']);
+  });
 });
 
 describe('resolveAdminRole', () => {

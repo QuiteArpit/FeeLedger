@@ -1,0 +1,166 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+
+const mockCreate = vi.fn();
+const mockGetAdminServices = vi.fn();
+const mockLoadPetitionerByUid = vi.fn();
+const mockVerifyBearerToken = vi.fn();
+const mockIsAdminUser = vi.fn();
+
+vi.mock('../_lib/firebaseAdmin.js', () => ({
+  getAdminServices: (...args) => mockGetAdminServices(...args),
+  loadPetitionerByUid: (...args) => mockLoadPetitionerByUid(...args),
+  verifyBearerToken: (...args) => mockVerifyBearerToken(...args),
+  isAdminUser: (...args) => mockIsAdminUser(...args),
+}));
+
+import submitHandler, { sanitizeVerifiedReceipts, validateBankDetails } from './submit.js';
+import adminHandler from '../admin/claims.js';
+
+function createRes() {
+  const res = {
+    statusCode: 200,
+    body: null,
+    status(c) {
+      res.statusCode = c;
+      return res;
+    },
+    json(d) {
+      res.body = d;
+      return res;
+    },
+  };
+  return res;
+}
+
+const VALID_BANK = {
+  accountName: 'Student One',
+  accountNumber: '123456789012',
+  confirmAccountNumber: '123456789012',
+  bankName: 'State Bank of India',
+  ifsc: 'sbin0001234',
+  branch: 'Durgapur',
+  accountType: 'Savings',
+};
+
+describe('validateBankDetails', () => {
+  it('accepts valid bank details and uppercases IFSC', () => {
+    const res = validateBankDetails(VALID_BANK);
+    expect(res.ifsc).toBe('SBIN0001234');
+    expect(res.accountType).toBe('Savings');
+  });
+
+  it('rejects mismatched account numbers or invalid IFSC', () => {
+    expect(() =>
+      validateBankDetails({ ...VALID_BANK, confirmAccountNumber: '999999999999' })
+    ).toThrow(/do not match/i);
+    expect(() =>
+      validateBankDetails({ ...VALID_BANK, ifsc: 'INVALID' })
+    ).toThrow(/IFSC/i);
+  });
+});
+
+describe('POST /api/claims/submit', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockVerifyBearerToken.mockResolvedValue({ uid: 'u1', email: 'u1@example.com' });
+    mockGetAdminServices.mockReturnValue({
+      db: {
+        collection: () => ({
+          doc: () => ({ create: mockCreate }),
+        }),
+      },
+    });
+  });
+
+  it('returns 400 when department is missing on Firestore profile', async () => {
+    mockLoadPetitionerByUid.mockResolvedValue({ name: 'Test', collections: {} });
+    const req = { method: 'POST', body: { bankDetails: VALID_BANK } };
+    const res = createRes();
+    await submitHandler(req, res);
+    expect(res.statusCode).toBe(400);
+    expect(res.body.error).toMatch(/Department\/Branch is missing/i);
+  });
+
+  it('returns 400 when edited vs verifiedReceipts without editReason even if wasEdited=false', async () => {
+    mockLoadPetitionerByUid.mockResolvedValue({
+      name: 'Test',
+      department: 'CSE',
+      collections: {},
+    });
+    const req = {
+      method: 'POST',
+      body: {
+        bankDetails: VALID_BANK,
+        wasEdited: false,
+        editReason: '',
+        verifiedReceipts: {
+          2: { status: 'PAID_REVISED', academicPaid: 72025, finePaid: 0, arrearPaid: 0 },
+        },
+        semesterInputs: [
+          { sem: 2, status: 'PAID_REVISED', actualPaid: 80000, finePaid: 0, arrearPaid: 0 },
+        ],
+      },
+    };
+    const res = createRes();
+    await submitHandler(req, res);
+    expect(res.statusCode).toBe(400);
+    expect(res.body.error).toMatch(/reason for editing/i);
+  });
+
+  it('returns 409 on ALREADY_EXISTS from atomic create()', async () => {
+    mockLoadPetitionerByUid.mockResolvedValue({
+      name: 'Test',
+      department: 'CSE',
+      collections: {},
+    });
+    mockCreate.mockRejectedValue(Object.assign(new Error('ALREADY_EXISTS'), { code: 6 }));
+    const req = {
+      method: 'POST',
+      body: {
+        bankDetails: VALID_BANK,
+        semesterInputs: [],
+      },
+    };
+    const res = createRes();
+    await submitHandler(req, res);
+    expect(res.statusCode).toBe(409);
+  });
+});
+
+describe('/api/admin/claims', () => {
+  it('returns 403 for non-admin users', async () => {
+    mockVerifyBearerToken.mockResolvedValue({ uid: 'u2', email: 'student@example.com' });
+    mockGetAdminServices.mockReturnValue({ db: {} });
+    mockLoadPetitionerByUid.mockResolvedValue({ role: 'student' });
+    mockIsAdminUser.mockReturnValue(false);
+
+    const req = { method: 'GET' };
+    const res = createRes();
+    await adminHandler(req, res);
+    expect(res.statusCode).toBe(403);
+  });
+
+  it('returns 400 when DELETE receives an invalid uid path', async () => {
+    mockVerifyBearerToken.mockResolvedValue({ uid: 'admin1', email: 'core0legalteam@gmail.com' });
+    mockGetAdminServices.mockReturnValue({ db: {} });
+    mockLoadPetitionerByUid.mockResolvedValue({ role: 'founder' });
+    mockIsAdminUser.mockReturnValue(true);
+
+    const req = { method: 'DELETE', body: { uid: 'bad/path' } };
+    const res = createRes();
+    await adminHandler(req, res);
+    expect(res.statusCode).toBe(400);
+  });
+});
+
+describe('sanitizeVerifiedReceipts', () => {
+  it('strips unexpected keys and caps numeric fields', () => {
+    const clean = sanitizeVerifiedReceipts({
+      2: { receiptNo: 'R1', academicPaid: 9999999, extraEvilKey: 'drop' },
+      99: { academicPaid: 1000 },
+    });
+    expect(clean['99']).toBeUndefined();
+    expect(clean['2'].extraEvilKey).toBeUndefined();
+    expect(clean['2'].academicPaid).toBe(500000);
+  });
+});

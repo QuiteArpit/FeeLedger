@@ -6,10 +6,17 @@ import {
 } from '../_lib/firebaseAdmin.js';
 
 const VALID_STATUSES = ['PENDING', 'ADJUSTED', 'REFUNDED', 'DISPUTED'];
+const VALID_UID = /^[A-Za-z0-9_-]{1,128}$/;
 
 export default async function handler(req, res) {
+  let decoded;
   try {
-    const decoded = await verifyBearerToken(req);
+    decoded = await verifyBearerToken(req);
+  } catch (err) {
+    return res.status(401).json({ error: err.message || 'Unauthorized' });
+  }
+
+  try {
     const { db } = getAdminServices();
     const userRecord = await loadPetitionerByUid(db, decoded.uid, decoded.email);
 
@@ -25,10 +32,10 @@ export default async function handler(req, res) {
 
     if (req.method === 'PATCH') {
       const { uid, adjustmentStatus } = req.body || {};
-      if (!uid || !VALID_STATUSES.includes(adjustmentStatus)) {
+      if (!uid || !VALID_UID.test(String(uid)) || !VALID_STATUSES.includes(adjustmentStatus)) {
         return res.status(400).json({ error: 'Invalid uid or adjustmentStatus.' });
       }
-      await db.collection('fee_refund_claims').doc(uid).set(
+      await db.collection('fee_refund_claims').doc(String(uid)).set(
         {
           adjustmentStatus,
           statusUpdatedBy: decoded.email || decoded.uid,
@@ -41,8 +48,8 @@ export default async function handler(req, res) {
 
     if (req.method === 'DELETE') {
       const uid = req.body?.uid || req.query?.uid;
-      if (!uid) {
-        return res.status(400).json({ error: 'Missing uid to delete.' });
+      if (!uid || !VALID_UID.test(String(uid))) {
+        return res.status(400).json({ error: 'Invalid or missing uid.' });
       }
       await db.collection('fee_refund_claims').doc(String(uid)).delete();
       return res.status(200).json({ ok: true });
@@ -50,6 +57,6 @@ export default async function handler(req, res) {
 
     return res.status(405).json({ error: 'Method not allowed' });
   } catch (err) {
-    return res.status(401).json({ error: err.message || 'Unauthorized' });
+    return res.status(500).json({ error: err.message || 'Internal server error' });
   }
 }

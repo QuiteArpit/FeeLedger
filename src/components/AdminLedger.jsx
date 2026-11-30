@@ -5,6 +5,26 @@ import { auth } from '../firebase.js';
 const STATUS_OPTIONS = ['PENDING', 'ADJUSTED', 'REFUNDED', 'DISPUTED'];
 const inr = (n) => `₹${Number(n || 0).toLocaleString('en-IN')}`;
 
+async function apiFetch(url, options = {}) {
+  const token = await auth.currentUser?.getIdToken();
+  const res = await fetch(url, {
+    ...options,
+    headers: {
+      ...(options.headers || {}),
+      Authorization: `Bearer ${token}`,
+    },
+  });
+  const text = await res.text();
+  let data;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    throw new Error('API returned non-JSON response. Make sure the API server is running.');
+  }
+  if (!res.ok) throw new Error(data.error || 'Request failed.');
+  return data;
+}
+
 export function AdminLedger() {
   const [claims, setClaims] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -16,12 +36,7 @@ export function AdminLedger() {
     setLoading(true);
     setError('');
     try {
-      const token = await auth.currentUser?.getIdToken();
-      const res = await fetch('/api/admin/claims', {
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Failed to load claims.');
+      const data = await apiFetch('/api/admin/claims');
       setClaims(data.claims || []);
     } catch (err) {
       setError(err.message);
@@ -36,17 +51,11 @@ export function AdminLedger() {
 
   const updateStatus = async (uid, adjustmentStatus) => {
     try {
-      const token = await auth.currentUser?.getIdToken();
-      const res = await fetch('/api/admin/claims', {
+      await apiFetch('/api/admin/claims', {
         method: 'PATCH',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ uid, adjustmentStatus }),
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Update failed.');
       setClaims((prev) =>
         prev.map((c) => (c.uid === uid ? { ...c, adjustmentStatus } : c))
       );
@@ -60,17 +69,11 @@ export function AdminLedger() {
       return;
     }
     try {
-      const token = await auth.currentUser?.getIdToken();
-      const res = await fetch('/api/admin/claims', {
+      await apiFetch('/api/admin/claims', {
         method: 'DELETE',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ uid }),
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Delete failed.');
       setClaims((prev) => prev.filter((c) => c.uid !== uid));
     } catch (err) {
       alert(err.message);
@@ -123,8 +126,20 @@ export function AdminLedger() {
       'Account Type',
       'Edited After Parse',
       'Edit Reason',
+      'Edited Fields Diff',
     ];
-    const q = (v) => `"${String(v || '').replace(/"/g, '""')}"`;
+    const q = (v) => {
+      const str = String(v || '');
+      const safe = /^[=+\-@\t\r]/.test(str) ? `'${str}` : str;
+      return `"${safe.replace(/"/g, '""')}"`;
+    };
+    const formatDiff = (diff = []) =>
+      diff
+        .map(
+          (d) =>
+            `Sem ${d.sem}: ${d.changes.map((ch) => `${ch.field} ${ch.from}->${ch.to}`).join(', ')}`
+        )
+        .join(' | ');
     const rows = filtered.map((c) => [
       q(c.name),
       c.universityRoll || '',
@@ -143,6 +158,7 @@ export function AdminLedger() {
       q(c.bankDetails?.accountType),
       c.wasEdited ? 'YES' : 'NO',
       q(c.editReason),
+      q(formatDiff(c.editDiff)),
     ]);
     const csv = [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
@@ -156,22 +172,22 @@ export function AdminLedger() {
 
   return (
     <div className="space-y-5">
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-        <div className="bg-white dark:bg-navy-900/70 border border-slate-200 dark:border-slate-800 rounded-2xl p-4">
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+        <div className="bg-white dark:bg-[#0c101a] border border-slate-200 dark:border-slate-800 rounded-xl p-4">
           <div className="text-xs text-slate-500">Claims Shown</div>
-          <div className="text-xl font-bold mt-1">{filtered.length}</div>
+          <div className="tabular-nums text-xl font-bold mt-1">{filtered.length}</div>
         </div>
-        <div className="bg-white dark:bg-navy-900/70 border border-slate-200 dark:border-slate-800 rounded-2xl p-4">
+        <div className="bg-white dark:bg-[#0c101a] border border-slate-200 dark:border-slate-800 rounded-xl p-4">
           <div className="text-xs text-slate-500">Settled / Adjusted</div>
-          <div className="text-xl font-bold text-emerald-500 mt-1">{totals.settled}</div>
+          <div className="tabular-nums text-xl font-bold text-emerald-500 mt-1">{totals.settled}</div>
         </div>
-        <div className="bg-white dark:bg-navy-900/70 border border-slate-200 dark:border-slate-800 rounded-2xl p-4">
-          <div className="text-xs text-slate-500">Total 7th Sem Adjusted</div>
-          <div className="text-xl font-bold mt-1">{inr(totals.adjusted)}</div>
+        <div className="bg-white dark:bg-[#0c101a] border border-slate-200 dark:border-slate-800 rounded-xl p-4">
+          <div className="text-xs text-slate-500">Total Next Sem Adj.</div>
+          <div className="tabular-nums text-xl font-bold mt-1">{inr(totals.adjusted)}</div>
         </div>
-        <div className="bg-white dark:bg-navy-900/70 border border-slate-200 dark:border-slate-800 rounded-2xl p-4">
-          <div className="text-xs text-slate-500">Total Net Cash Refund</div>
-          <div className="text-xl font-bold text-saffron-500 mt-1">{inr(totals.net)}</div>
+        <div className="bg-white dark:bg-[#0c101a] border border-slate-200 dark:border-slate-800 rounded-xl p-4">
+          <div className="text-xs text-slate-500">Total Net Remainder</div>
+          <div className="tabular-nums text-xl font-bold text-saffron-500 mt-1">{inr(totals.net)}</div>
         </div>
       </div>
 
@@ -203,16 +219,17 @@ export function AdminLedger() {
           <button
             type="button"
             onClick={fetchClaims}
-            className="px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-sm font-medium inline-flex items-center gap-1.5"
+            disabled={loading}
+            className="btn-press px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold inline-flex items-center gap-1.5 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-60"
           >
-            <RefreshCw className="w-4 h-4" /> Refresh
+            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} /> Refresh
           </button>
           <button
             type="button"
             onClick={exportCsv}
-            className="px-3.5 py-2 rounded-xl bg-saffron-500 hover:bg-saffron-600 text-white text-sm font-semibold inline-flex items-center gap-1.5"
+            className="btn-press px-3.5 py-2 rounded-lg bg-saffron-500 hover:bg-saffron-600 text-white text-xs font-semibold inline-flex items-center gap-1.5"
           >
-            <Download className="w-4 h-4" /> Export CSV
+            <Download className="w-3.5 h-3.5" /> Export CSV
           </button>
         </div>
       </div>
@@ -223,7 +240,7 @@ export function AdminLedger() {
         </div>
       )}
 
-      <div className="bg-white dark:bg-navy-900/70 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-x-auto">
+      <div className="bg-white dark:bg-[#0c101a] border border-slate-200 dark:border-slate-800 rounded-xl overflow-x-auto">
         <table className="w-full text-left text-sm">
           <thead className="bg-slate-50 dark:bg-navy-900 text-xs uppercase text-slate-500">
             <tr>
@@ -239,15 +256,29 @@ export function AdminLedger() {
           </thead>
           <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
             {loading ? (
-              <tr>
-                <td colSpan={8} className="px-4 py-8 text-center text-slate-500">
-                  Loading claims...
-                </td>
-              </tr>
+              Array.from({ length: 4 }).map((_, i) => (
+                <tr key={i} className="animate-pulse">
+                  <td colSpan={8} className="px-4 py-3.5">
+                    <div className="h-4 rounded bg-slate-200 dark:bg-slate-800 w-full" />
+                  </td>
+                </tr>
+              ))
             ) : filtered.length === 0 ? (
               <tr>
-                <td colSpan={8} className="px-4 py-8 text-center text-slate-500">
-                  No claims found.
+                <td colSpan={8} className="px-4 py-10 text-center text-slate-500 text-sm">
+                  <p>No claims match the current filter.</p>
+                  {(queryText || statusFilter !== 'ALL') && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setQueryText('');
+                        setStatusFilter('ALL');
+                      }}
+                      className="mt-2 text-xs font-semibold text-saffron-500 hover:underline"
+                    >
+                      Clear filters
+                    </button>
+                  )}
                 </td>
               </tr>
             ) : (
@@ -259,6 +290,18 @@ export function AdminLedger() {
                     {c.wasEdited && (
                       <div className="text-[11px] text-amber-500 mt-0.5" title={c.editReason}>
                         Edited: {c.editReason}
+                        {Array.isArray(c.editDiff) && c.editDiff.length > 0 && (
+                          <span className="block text-[10px] text-amber-400/90">
+                            {c.editDiff
+                              .map(
+                                (d) =>
+                                  `Sem ${d.sem} (${d.changes
+                                    .map((ch) => `${ch.field}: ${ch.from}→${ch.to}`)
+                                    .join(', ')})`
+                              )
+                              .join(' · ')}
+                          </span>
+                        )}
                       </div>
                     )}
                   </td>
@@ -267,9 +310,9 @@ export function AdminLedger() {
                     <div className="text-slate-500">Col: {c.collegeRoll || '-'}</div>
                   </td>
                   <td className="px-4 py-3 text-xs">{c.department || c.branchGroup}</td>
-                  <td className="px-4 py-3 font-medium">{inr(c.grossRefundable)}</td>
-                  <td className="px-4 py-3">{inr(c.adjustedForSeventhSem)}</td>
-                  <td className="px-4 py-3 font-bold text-saffron-500">{inr(c.netCashRefundDue)}</td>
+                  <td className="tabular-nums px-4 py-3 font-medium">{inr(c.grossRefundable)}</td>
+                  <td className="tabular-nums px-4 py-3">{inr(c.adjustedForSeventhSem)}</td>
+                  <td className="tabular-nums px-4 py-3 font-bold text-saffron-500">{inr(c.netCashRefundDue)}</td>
                   <td className="px-4 py-3">
                     <select
                       value={c.adjustmentStatus || 'PENDING'}
