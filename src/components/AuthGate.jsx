@@ -61,34 +61,6 @@ export function LoginCard({ onSuccess }) {
             </p>
           </div>
         </div>
-
-        {/* Verified Supreme Court Rate Preview (Real Product Data on First Screen) */}
-        <div className="card-lift bg-white dark:bg-[#0c101a] border border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 rounded-xl overflow-hidden">
-          <div className="px-4 py-2.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between text-xs">
-            <span className="font-bold text-slate-900 dark:text-white">
-              Verified Academic Excess Range (2nd – 8th Sem)
-            </span>
-            <span className="text-slate-500 dark:text-slate-400">Without Hostel</span>
-          </div>
-          <div className="divide-y divide-slate-200 dark:divide-slate-800 text-xs">
-            <div className="px-4 py-2.5 flex items-center justify-between">
-              <span className="font-medium text-slate-700 dark:text-slate-300">
-                Group A · CSE / IT / ECE
-              </span>
-              <span className="tabular-nums font-bold text-saffron-600 dark:text-saffron-400">
-                ₹22,275 – ₹25,575 / sem
-              </span>
-            </div>
-            <div className="px-4 py-2.5 flex items-center justify-between">
-              <span className="font-medium text-slate-700 dark:text-slate-300">
-                Group B · EE / ME / CE / CSD / AIML / DS
-              </span>
-              <span className="tabular-nums font-bold text-saffron-600 dark:text-saffron-400">
-                ₹20,250 – ₹23,250 / sem
-              </span>
-            </div>
-          </div>
-        </div>
       </div>
 
       {/* Right: Sign-In Form */}
