@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Download, RefreshCw, Search } from 'lucide-react';
+import { Download, RefreshCw, Search, Trash2 } from 'lucide-react';
 import { auth } from '../firebase.js';
 
 const STATUS_OPTIONS = ['PENDING', 'ADJUSTED', 'REFUNDED', 'DISPUTED'];
@@ -55,6 +55,28 @@ export function AdminLedger() {
     }
   };
 
+  const deleteClaim = async (uid, name) => {
+    if (!window.confirm(`Reset & delete claim for ${name || uid}? They will be able to re-upload receipts and submit again.`)) {
+      return;
+    }
+    try {
+      const token = await auth.currentUser?.getIdToken();
+      const res = await fetch('/api/admin/claims', {
+        method: 'DELETE',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ uid }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Delete failed.');
+      setClaims((prev) => prev.filter((c) => c.uid !== uid));
+    } catch (err) {
+      alert(err.message);
+    }
+  };
+
   const filtered = useMemo(() => {
     const q = queryText.trim().toLowerCase();
     return claims.filter((c) => {
@@ -93,17 +115,34 @@ export function AdminLedger() {
       '7th Sem Adjusted',
       'Net Cash Refund',
       'Adjustment Status',
+      'Account Holder Name',
+      'Account Number',
+      'IFSC',
+      'Bank Name',
+      'Branch',
+      'Account Type',
+      'Edited After Parse',
+      'Edit Reason',
     ];
+    const q = (v) => `"${String(v || '').replace(/"/g, '""')}"`;
     const rows = filtered.map((c) => [
-      `"${(c.name || '').replace(/"/g, '""')}"`,
+      q(c.name),
       c.universityRoll || '',
       c.collegeRoll || '',
-      `"${(c.department || '').replace(/"/g, '""')}"`,
+      q(c.department),
       c.branchGroup || '',
       c.grossRefundable || 0,
       c.adjustedForSeventhSem || 0,
       c.netCashRefundDue || 0,
       c.adjustmentStatus || 'PENDING',
+      q(c.bankDetails?.accountName),
+      q(c.bankDetails?.accountNumber),
+      q(c.bankDetails?.ifsc),
+      q(c.bankDetails?.bankName),
+      q(c.bankDetails?.branch),
+      q(c.bankDetails?.accountType),
+      c.wasEdited ? 'YES' : 'NO',
+      q(c.editReason),
     ]);
     const csv = [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
@@ -195,18 +234,19 @@ export function AdminLedger() {
               <th className="px-4 py-3">7th Adj.</th>
               <th className="px-4 py-3">Net Cash</th>
               <th className="px-4 py-3">Adjustment Status</th>
+              <th className="px-4 py-3 text-right">Reset</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
             {loading ? (
               <tr>
-                <td colSpan={7} className="px-4 py-8 text-center text-slate-500">
+                <td colSpan={8} className="px-4 py-8 text-center text-slate-500">
                   Loading claims...
                 </td>
               </tr>
             ) : filtered.length === 0 ? (
               <tr>
-                <td colSpan={7} className="px-4 py-8 text-center text-slate-500">
+                <td colSpan={8} className="px-4 py-8 text-center text-slate-500">
                   No claims found.
                 </td>
               </tr>
@@ -216,6 +256,11 @@ export function AdminLedger() {
                   <td className="px-4 py-3 font-medium">
                     <div>{c.name}</div>
                     <div className="text-xs text-slate-500">{c.email}</div>
+                    {c.wasEdited && (
+                      <div className="text-[11px] text-amber-500 mt-0.5" title={c.editReason}>
+                        Edited: {c.editReason}
+                      </div>
+                    )}
                   </td>
                   <td className="px-4 py-3 text-xs">
                     <div>Uni: {c.universityRoll || '-'}</div>
@@ -235,6 +280,16 @@ export function AdminLedger() {
                         <option key={s} value={s}>{s}</option>
                       ))}
                     </select>
+                  </td>
+                  <td className="px-4 py-3 text-right">
+                    <button
+                      type="button"
+                      onClick={() => deleteClaim(c.uid, c.name)}
+                      title="Delete & reset claim so petitioner can re-submit"
+                      className="p-1.5 rounded-lg text-slate-400 hover:text-red-500 hover:bg-red-500/10"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
                   </td>
                 </tr>
               ))
