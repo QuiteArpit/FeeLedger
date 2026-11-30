@@ -1,0 +1,74 @@
+import { describe, it, expect } from 'vitest';
+import {
+  PAYMENT_STATUS,
+  buildDefaultSemesterInputs,
+  calculateRefundSummary,
+  mapDeptToStreamGroup,
+} from './feeTables.js';
+
+describe('mapDeptToStreamGroup', () => {
+  it('maps Group A branches correctly', () => {
+    expect(mapDeptToStreamGroup('CSE')).toBe('GROUP_A');
+    expect(mapDeptToStreamGroup('Computer Science and Engineering')).toBe('GROUP_A');
+    expect(mapDeptToStreamGroup('Information Technology')).toBe('GROUP_A');
+    expect(mapDeptToStreamGroup('ECE')).toBe('GROUP_A');
+  });
+
+  it('maps Group B branches including CSE sub-branches correctly', () => {
+    expect(mapDeptToStreamGroup('CSE(AIML)')).toBe('GROUP_B');
+    expect(mapDeptToStreamGroup('CSE (DS)')).toBe('GROUP_B');
+    expect(mapDeptToStreamGroup('CSD')).toBe('GROUP_B');
+    expect(mapDeptToStreamGroup('Electrical Engineering')).toBe('GROUP_B');
+    expect(mapDeptToStreamGroup('ME')).toBe('GROUP_B');
+    expect(mapDeptToStreamGroup('Civil Engineering')).toBe('GROUP_B');
+  });
+});
+
+describe('calculateRefundSummary', () => {
+  it('computes Group A with Sems 2-6 Paid Revised and 7th Sem Not Paid', () => {
+    const inputs = buildDefaultSemesterInputs('GROUP_A');
+    const res = calculateRefundSummary('GROUP_A', inputs);
+
+    // 25575 + 24475 + 24475 + 23375 + 23375 = 121275
+    expect(res.grossRefundable).toBe(121275);
+    expect(res.seventhSemStatus).toBe(PAYMENT_STATUS.NOT_PAID);
+    expect(res.adjustedForSeventhSem).toBe(49750);
+    expect(res.remainingSeventhSemPayable).toBe(0);
+    expect(res.netCashRefundDue).toBe(71525);
+  });
+
+  it('computes Group B with all 6 semesters Paid Revised and late fines', () => {
+    const inputs = [
+      { sem: 2, status: PAYMENT_STATUS.PAID_REVISED, actualPaid: 65700, finePaid: 500 },
+      { sem: 3, status: PAYMENT_STATUS.PAID_REVISED, actualPaid: 65700, finePaid: 0 },
+      { sem: 4, status: PAYMENT_STATUS.PAID_REVISED, actualPaid: 65700, finePaid: 0 },
+      { sem: 5, status: PAYMENT_STATUS.PAID_REVISED, actualPaid: 67700, finePaid: 1000 },
+      { sem: 6, status: PAYMENT_STATUS.PAID_REVISED, actualPaid: 65700, finePaid: 0 },
+      { sem: 7, status: PAYMENT_STATUS.PAID_REVISED, actualPaid: 65700, finePaid: 0 },
+    ];
+    const res = calculateRefundSummary('GROUP_B', inputs);
+
+    // Excess: 23250 + 22250 + 22250 + 21250 + 21250 + 20250 = 130500; fines = 1500
+    expect(res.grossRefundable).toBe(132000);
+    expect(res.adjustedForSeventhSem).toBe(0);
+    expect(res.remainingSeventhSemPayable).toBe(0);
+    expect(res.netCashRefundDue).toBe(132000);
+  });
+
+  it('handles 7th Sem Not Paid when gross refundable is less than 7th sem original fee', () => {
+    const inputs = [
+      { sem: 2, status: PAYMENT_STATUS.PAID_REVISED, actualPaid: 72025, finePaid: 0 },
+      { sem: 3, status: PAYMENT_STATUS.PAID_ORIGINAL, finePaid: 0 },
+      { sem: 4, status: PAYMENT_STATUS.PAID_ORIGINAL, finePaid: 0 },
+      { sem: 5, status: PAYMENT_STATUS.PAID_ORIGINAL, finePaid: 0 },
+      { sem: 6, status: PAYMENT_STATUS.PAID_ORIGINAL, finePaid: 0 },
+      { sem: 7, status: PAYMENT_STATUS.NOT_PAID, finePaid: 0 },
+    ];
+    const res = calculateRefundSummary('GROUP_A', inputs);
+
+    expect(res.grossRefundable).toBe(25575);
+    expect(res.adjustedForSeventhSem).toBe(25575);
+    expect(res.remainingSeventhSemPayable).toBe(49750 - 25575);
+    expect(res.netCashRefundDue).toBe(0);
+  });
+});

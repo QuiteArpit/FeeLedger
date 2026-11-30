@@ -1,0 +1,170 @@
+/**
+ * Verified Master Fee Tables (Supreme Court Judgment 2026 INSC 1120, Paras 5 & 9)
+ * Scope: B.Tech 2023-2027 Batch, Semesters 2 to 7, Academic / Without Hostel.
+ */
+
+export const SEMESTERS = [
+  { sem: 2, label: '2nd Sem', session: '2023–24 (Even)' },
+  { sem: 3, label: '3rd Sem', session: '2024–25 (Odd)' },
+  { sem: 4, label: '4th Sem', session: '2024–25 (Even)' },
+  { sem: 5, label: '5th Sem', session: '2025–26 (Odd)' },
+  { sem: 6, label: '6th Sem', session: '2025–26 (Even)' },
+  { sem: 7, label: '7th Sem', session: '2026–27 (Odd)' },
+];
+
+export const PAYMENT_STATUS = {
+  PAID_REVISED: 'PAID_REVISED',
+  PAID_ORIGINAL: 'PAID_ORIGINAL',
+  NOT_PAID: 'NOT_PAID',
+};
+
+export const STREAM_GROUPS = {
+  GROUP_A: {
+    id: 'GROUP_A',
+    label: 'CSE / IT / ECE',
+    branches: ['CSE', 'IT', 'ECE'],
+    fees: {
+      2: { original: 46450, revised: 72025 },
+      3: { original: 47550, revised: 72025 },
+      4: { original: 47550, revised: 72025 },
+      5: { original: 50650, revised: 74025 },
+      6: { original: 48650, revised: 72025 },
+      7: { original: 49750, revised: 72025 },
+    },
+  },
+  GROUP_B: {
+    id: 'GROUP_B',
+    label: 'EE / ME / CE / CSD / CSE(AIML) / CSE(DS)',
+    branches: ['EE', 'ME', 'CE', 'CSD', 'CSE(AIML)', 'CSE(DS)'],
+    fees: {
+      2: { original: 42450, revised: 65700 },
+      3: { original: 43450, revised: 65700 },
+      4: { original: 43450, revised: 65700 },
+      5: { original: 46450, revised: 67700 },
+      6: { original: 44450, revised: 65700 },
+      7: { original: 45450, revised: 65700 },
+    },
+  },
+};
+
+/**
+ * Mirrors vakalatnama.co.in window.normalizeDept() to map a student's
+ * Firestore department/branch string into GROUP_A or GROUP_B.
+ */
+export function mapDeptToStreamGroup(deptStr = '') {
+  const raw = String(deptStr || '').trim().toLowerCase();
+  if (!raw) return 'GROUP_A';
+
+  const words = raw.split(/[^a-z0-9]+/).filter(Boolean);
+  const has = (w) => words.includes(w);
+
+  // Sub-branches of CSE first (these belong to Group B)
+  if (has('design') || has('csd')) return 'GROUP_B';
+  if (has('aiml') || (has('ai') && has('ml')) || has('artificial') || has('machine')) return 'GROUP_B';
+  if (has('datascience') || (has('data') && has('science')) || has('ds')) return 'GROUP_B';
+  if (has('ee') || has('electrical') || has('eee')) return 'GROUP_B';
+  if (has('mechanical') || has('mech') || has('me')) return 'GROUP_B';
+  if (has('civil') || has('ce')) return 'GROUP_B';
+
+  // Group A: ECE, IT, core CSE
+  if (has('ece') || has('etc') || has('communication') || has('telecommunication')) return 'GROUP_A';
+  if (has('electronics') && !has('electrical') && !has('computer')) return 'GROUP_A';
+  if (has('information') || has('infotech') || has('it')) return 'GROUP_A';
+  if (has('computer') || has('cse') || has('cs') || has('software')) return 'GROUP_A';
+
+  return 'GROUP_A';
+}
+
+/**
+ * Preloads Semesters 2-6 as PAID_REVISED and Semester 7 as NOT_PAID.
+ */
+export function buildDefaultSemesterInputs(branchGroup = 'GROUP_A') {
+  const table = STREAM_GROUPS[branchGroup]?.fees || STREAM_GROUPS.GROUP_A.fees;
+  return SEMESTERS.map(({ sem }) => {
+    const status = sem === 7 ? PAYMENT_STATUS.NOT_PAID : PAYMENT_STATUS.PAID_REVISED;
+    const actualPaid = status === PAYMENT_STATUS.PAID_REVISED ? table[sem].revised : 0;
+    return {
+      sem,
+      status,
+      actualPaid,
+      finePaid: 0,
+    };
+  });
+}
+
+/**
+ * Pure server- & client-shared refund and 7th-semester settlement calculator.
+ */
+export function calculateRefundSummary(branchGroup, semesterInputs = []) {
+  const group = STREAM_GROUPS[branchGroup];
+  if (!group) throw new Error(`Invalid branch group: ${branchGroup}`);
+
+  const inputBySem = new Map();
+  for (const row of semesterInputs) {
+    inputBySem.set(Number(row.sem), row);
+  }
+
+  let grossRefundable = 0;
+  const breakdown = SEMESTERS.map(({ sem, label, session }) => {
+    const master = group.fees[sem];
+    const input = inputBySem.get(sem) || {};
+    const status = Object.values(PAYMENT_STATUS).includes(input.status)
+      ? input.status
+      : PAYMENT_STATUS.NOT_PAID;
+
+    let actualPaid = 0;
+    if (status === PAYMENT_STATUS.PAID_REVISED) {
+      const parsed = Number(input.actualPaid);
+      actualPaid = Number.isFinite(parsed) && parsed >= 0 ? Math.round(parsed) : master.revised;
+    } else if (status === PAYMENT_STATUS.PAID_ORIGINAL) {
+      actualPaid = master.original;
+    }
+
+    const fineParsed = Number(input.finePaid);
+    const finePaid = Number.isFinite(fineParsed) && fineParsed >= 0 ? Math.round(fineParsed) : 0;
+
+    const feeExcess =
+      status === PAYMENT_STATUS.PAID_REVISED ? Math.max(0, actualPaid - master.original) : 0;
+    const totalRefundable = feeExcess + finePaid;
+    grossRefundable += totalRefundable;
+
+    return {
+      sem,
+      label,
+      session,
+      status,
+      originalFee: master.original,
+      revisedFee: master.revised,
+      actualPaid,
+      feeExcess,
+      finePaid,
+      totalRefundable,
+    };
+  });
+
+  const seventhRow = breakdown.find((b) => b.sem === 7);
+  const seventhSemStatus = seventhRow ? seventhRow.status : PAYMENT_STATUS.NOT_PAID;
+  const orig7th = group.fees[7].original;
+
+  let adjustedForSeventhSem = 0;
+  let remainingSeventhSemPayable = 0;
+  let netCashRefundDue = grossRefundable;
+
+  if (seventhSemStatus === PAYMENT_STATUS.NOT_PAID) {
+    adjustedForSeventhSem = Math.min(grossRefundable, orig7th);
+    remainingSeventhSemPayable = Math.max(0, orig7th - grossRefundable);
+    netCashRefundDue = Math.max(0, grossRefundable - orig7th);
+  }
+
+  return {
+    branchGroup: group.id,
+    branchGroupLabel: group.label,
+    breakdown,
+    grossRefundable,
+    seventhSemStatus,
+    originalSeventhSemFee: orig7th,
+    adjustedForSeventhSem,
+    remainingSeventhSemPayable,
+    netCashRefundDue,
+  };
+}

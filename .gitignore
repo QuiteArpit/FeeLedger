@@ -1,0 +1,11 @@
+node_modules
+dist
+.env
+.env.local
+.env.*.local
+.vercel
+*.log
+.DS_Store
+*firebase-adminsdk*.json
+serviceAccount*.json
+Legal-Management-Website-Vakalatnama-

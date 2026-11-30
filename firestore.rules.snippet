@@ -1,0 +1,10 @@
+// Additive-only Firestore Rules snippet for core0-legal.
+// Add this block inside `match /databases/{database}/documents { ... }`
+// without modifying any existing collection rules.
+
+match /fee_refund_claims/{uid} {
+  // Signed-in petitioners can read their own saved claim (so it preloads on login)
+  allow read: if request.auth != null && request.auth.uid == uid;
+  // All writes are performed server-side by Vercel API (Admin SDK) after re-verifying math & eligibility
+  allow write: if false;
+}
