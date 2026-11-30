@@ -59,6 +59,16 @@ function localApiPlugin() {
 
 export default defineConfig({
   plugins: [react(), localApiPlugin()],
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks: {
+          react: ['react', 'react-dom'],
+          firebase: ['firebase/app', 'firebase/auth', 'firebase/firestore'],
+        },
+      },
+    },
+  },
   test: {
     include: ['src/**/*.test.js', 'api/**/*.test.js'],
   },
