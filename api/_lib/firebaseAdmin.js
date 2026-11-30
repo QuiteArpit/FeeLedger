@@ -1,6 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import admin from 'firebase-admin';
+import { cert, getApp, getApps, initializeApp } from 'firebase-admin/app';
+import { getAuth } from 'firebase-admin/auth';
+import { getFirestore } from 'firebase-admin/firestore';
 import { isAdminRole } from '../../src/constants/roles.js';
 
 function loadServiceAccountCredential() {
@@ -52,24 +54,24 @@ function loadServiceAccountCredential() {
 }
 
 function initAdmin() {
-  if (admin.apps.length > 0) return admin.app();
+  if (getApps().length > 0) return getApp();
 
   const cred = loadServiceAccountCredential();
   if (cred) {
-    return admin.initializeApp({
-      credential: admin.credential.cert(cred),
+    return initializeApp({
+      credential: cert(cred),
       projectId: cred.project_id || 'core0-legal',
     });
   }
 
-  return admin.initializeApp({
+  return initializeApp({
     projectId: process.env.VITE_FIREBASE_PROJECT_ID || 'core0-legal',
   });
 }
 
 export function getAdminServices() {
   const app = initAdmin();
-  return { auth: app.auth(), db: app.firestore() };
+  return { auth: getAuth(app), db: getFirestore(app) };
 }
 
 export async function verifyBearerToken(req) {
