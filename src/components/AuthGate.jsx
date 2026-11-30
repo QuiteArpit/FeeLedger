@@ -1,10 +1,11 @@
 import React, { useState } from 'react';
-import { Lock, ShieldCheck, AlertTriangle, LogIn, CheckCircle2, XCircle } from 'lucide-react';
+import { Lock, ShieldCheck, AlertTriangle, LogIn, CheckCircle2, XCircle, Eye, EyeOff } from 'lucide-react';
 import { loginWithRollAndPassword } from '../services/vakalatnamaService.js';
 
 export function LoginCard({ onSuccess }) {
   const [roll, setRoll] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
@@ -67,14 +68,24 @@ export function LoginCard({ onSuccess }) {
           <label className="block text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1.5">
             Password
           </label>
-          <input
-            type="password"
-            required
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            placeholder="Enter your portal password"
-            className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-[#07080d] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-saffron-500"
-          />
+          <div className="relative">
+            <input
+              type={showPassword ? 'text' : 'password'}
+              required
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              placeholder="Enter your portal password"
+              className="w-full pl-3.5 pr-10 py-2.5 rounded-xl bg-slate-50 dark:bg-[#07080d] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-saffron-500"
+            />
+            <button
+              type="button"
+              onClick={() => setShowPassword((prev) => !prev)}
+              aria-label={showPassword ? 'Hide password' : 'Show password'}
+              className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+            >
+              {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+            </button>
+          </div>
         </div>
 
         <button

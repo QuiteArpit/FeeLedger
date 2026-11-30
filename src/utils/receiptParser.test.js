@@ -1,0 +1,72 @@
+import { describe, it, expect } from 'vitest';
+import { parseBcrecReceipt } from './receiptParser.js';
+import { PAYMENT_STATUS } from '../constants/feeTables.js';
+
+const SEM2_HOSTEL_TEXT = `
+MONEY RECEIPT
+DR.B.C.ROY ENGINEERING COLLEGE, DURGAPUR
+Receipt No JRN-29022024-25 Date 29/02/2024
+Student Name STUDENT ONE Roll Number 2300001
+Semester 2nd Semester
+Boarding Category DAY SCHOLAR
+University Roll
+PARTICULARS AMOUNT SEMESTER
+DEVELOPMENT 9,075.00 01/01/2024 - 30/06/2024
+EXAMINATION FEES OF MAKAUT 1,200.00 01/01/2024 - 30/06/2024
+HOSTEL MESS CHARGE 24,000.00 01/01/2024 - 30/06/2024
+HOSTEL SEAT RENT 9,000.00 01/01/2024 - 30/06/2024
+LIBRARY FEES 750.00 01/01/2024 - 30/06/2024
+STUDENT WELFARE FUND 500.00 01/01/2024 - 30/06/2024
+TUITION FEES 60,500.00 01/01/2024 - 30/06/2024
+Total 105,025.00
+`;
+
+const SEM4_FINE_ORIGINAL_TEXT = `
+MONEY RECEIPT
+DR.B.C.ROY ENGINEERING COLLEGE, DURGAPUR
+Receipt No JRN-10022025-11 Date 10/02/2025
+Student Name STUDENT ONE Roll Number 2300001
+Semester 4th Semester
+PARTICULARS AMOUNT SEMESTER
+EXAMINATION FEES OF MAKAUT 1,200.00 01/01/2025 - 30/06/2025
+FINE 5,000.00 ONE TIME
+LIBRARY FEES 750.00 01/01/2025 - 30/06/2025
+STUDENT WELFARE FUND 500.00 01/01/2025 - 30/06/2025
+TUITION FEES 45,100.00 01/01/2025 - 30/06/2025
+Total 52,550.00
+`;
+
+const SEM8_OUT_OF_SCOPE = `
+MONEY RECEIPT
+DR.B.C.ROY ENGINEERING COLLEGE, DURGAPUR
+Roll Number 2300001
+Semester 8th Semester
+PARTICULARS AMOUNT SEMESTER
+TUITION FEES 45,100.00 01/01/2027 - 30/06/2027
+Total 45,100.00
+`;
+
+describe('parseBcrecReceipt', () => {
+  it('excludes hostel mess & seat rent and detects PAID_REVISED on Sem 2', () => {
+    const parsed = parseBcrecReceipt(SEM2_HOSTEL_TEXT, 'GROUP_A');
+    expect(parsed.sem).toBe(2);
+    expect(parsed.collegeRoll).toBe('2300001');
+    expect(parsed.hostelExcluded).toBe(33000);
+    expect(parsed.academicPaid).toBe(72025);
+    expect(parsed.finePaid).toBe(0);
+    expect(parsed.status).toBe(PAYMENT_STATUS.PAID_REVISED);
+  });
+
+  it('separates FINE from original academic fee and detects PAID_ORIGINAL on Sem 4', () => {
+    const parsed = parseBcrecReceipt(SEM4_FINE_ORIGINAL_TEXT, 'GROUP_A');
+    expect(parsed.sem).toBe(4);
+    expect(parsed.academicPaid).toBe(47550);
+    expect(parsed.finePaid).toBe(5000);
+    expect(parsed.hostelExcluded).toBe(0);
+    expect(parsed.status).toBe(PAYMENT_STATUS.PAID_ORIGINAL);
+  });
+
+  it('rejects 8th Semester receipts as out of scope', () => {
+    expect(() => parseBcrecReceipt(SEM8_OUT_OF_SCOPE, 'GROUP_A')).toThrow(/outside the 2nd–7th Semester/i);
+  });
+});
