@@ -119,16 +119,25 @@ export function calculateRefundSummary(branchGroup, semesterInputs = []) {
     let actualPaid = 0;
     if (status === PAYMENT_STATUS.PAID_REVISED) {
       const parsed = Number(input.actualPaid);
-      actualPaid = Number.isFinite(parsed) && parsed >= 0 ? Math.round(parsed) : master.revised;
+      actualPaid =
+        Number.isFinite(parsed) && parsed >= 0
+          ? Math.min(500000, Math.round(parsed))
+          : master.revised;
     } else if (status === PAYMENT_STATUS.PAID_ORIGINAL) {
       actualPaid = master.original;
     }
 
     const fineParsed = Number(input.finePaid);
-    const finePaid = Number.isFinite(fineParsed) && fineParsed >= 0 ? Math.round(fineParsed) : 0;
+    const finePaid =
+      Number.isFinite(fineParsed) && fineParsed >= 0
+        ? Math.min(100000, Math.round(fineParsed))
+        : 0;
 
     const arrearParsed = Number(input.arrearPaid);
-    const arrearPaid = Number.isFinite(arrearParsed) && arrearParsed >= 0 ? Math.round(arrearParsed) : 0;
+    const arrearPaid =
+      Number.isFinite(arrearParsed) && arrearParsed >= 0
+        ? Math.min(300000, Math.round(arrearParsed))
+        : 0;
 
     const feeExcess =
       status === PAYMENT_STATUS.PAID_REVISED ? Math.max(0, actualPaid - master.original) : 0;
@@ -189,4 +198,39 @@ export function calculateRefundSummary(branchGroup, semesterInputs = []) {
     remainingSeventhSemPayable,
     netCashRefundDue,
   };
+}
+
+/**
+ * Compares final submitted breakdown against PDF-parsed verifiedReceipts
+ * to detect which semesters and fields were edited (and reverts cleanly if restored).
+ */
+export function computeEditDiff(breakdown = [], verifiedReceipts = {}) {
+  const bySem = {};
+  const list = [];
+
+  for (const row of breakdown) {
+    const parsed = verifiedReceipts?.[row.sem];
+    if (!parsed) continue;
+
+    const changes = [];
+    if (parsed.status && row.status !== parsed.status) {
+      changes.push({ field: 'status', from: parsed.status, to: row.status });
+    }
+    if (row.actualPaid !== Number(parsed.academicPaid ?? 0)) {
+      changes.push({ field: 'actualPaid', from: Number(parsed.academicPaid ?? 0), to: row.actualPaid });
+    }
+    if (row.finePaid !== Number(parsed.finePaid ?? 0)) {
+      changes.push({ field: 'finePaid', from: Number(parsed.finePaid ?? 0), to: row.finePaid });
+    }
+    if ((row.arrearPaid || 0) !== Number(parsed.arrearPaid ?? 0)) {
+      changes.push({ field: 'arrearPaid', from: Number(parsed.arrearPaid ?? 0), to: row.arrearPaid || 0 });
+    }
+
+    if (changes.length > 0) {
+      bySem[row.sem] = changes.map((c) => c.field);
+      list.push({ sem: row.sem, changes });
+    }
+  }
+
+  return { bySem, list };
 }

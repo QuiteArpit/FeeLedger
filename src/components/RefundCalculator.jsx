@@ -11,12 +11,14 @@ import {
   Loader2,
   Landmark,
   ShieldAlert,
+  RotateCcw,
 } from 'lucide-react';
 import {
   PAYMENT_STATUS,
   STREAM_GROUPS,
   buildDefaultSemesterInputs,
   calculateRefundSummary,
+  computeEditDiff,
   mapDeptToStreamGroup,
 } from '../constants/feeTables.js';
 import { auth } from '../firebase.js';
@@ -35,7 +37,10 @@ export function RefundCalculator({ petitioner, existingClaim, onClaimSaved }) {
     [existingClaim, petitioner]
   );
 
-  const [branchGroup, setBranchGroup] = useState(detectedGroup);
+  const branchGroup = detectedGroup;
+  const rawDept = String(
+    petitioner.department || petitioner.dept || petitioner.branch || ''
+  ).trim();
   const [inputs, setInputs] = useState(() => {
     if (existingClaim?.breakdown?.length >= 6) {
       return existingClaim.breakdown.map((b) => ({
@@ -83,6 +88,10 @@ export function RefundCalculator({ petitioner, existingClaim, onClaimSaved }) {
     () => REQUIRED_SEMS.every((s) => Boolean(verifiedSems[s])),
     [verifiedSems]
   );
+  const requiredVerifiedCount = useMemo(
+    () => REQUIRED_SEMS.filter((s) => Boolean(verifiedSems[s])).length,
+    [verifiedSems]
+  );
 
   useEffect(() => {
     if (allRequiredParsed && !prevAllParsedRef.current && !isLocked) {
@@ -98,20 +107,30 @@ export function RefundCalculator({ petitioner, existingClaim, onClaimSaved }) {
     [branchGroup, inputs]
   );
 
-  const handleGroupChange = (newGroup) => {
-    setBranchGroup(newGroup);
-    const fees = STREAM_GROUPS[newGroup].fees;
-    setInputs((prev) =>
-      prev.map((row) => ({
-        ...row,
-        actualPaid:
-          row.status === PAYMENT_STATUS.PAID_REVISED
-            ? fees[row.sem].revised
-            : row.status === PAYMENT_STATUS.PAID_ORIGINAL
-            ? fees[row.sem].original
-            : 0,
-      }))
+  const editDiff = useMemo(
+    () => computeEditDiff(summary.breakdown, verifiedSems),
+    [summary.breakdown, verifiedSems]
+  );
+  const hasActualEdits = editDiff.list.length > 0;
+
+  const handleResetToParsed = () => {
+    const defaults = buildDefaultSemesterInputs(branchGroup);
+    setInputs(
+      defaults.map((row) => {
+        const v = verifiedSems[row.sem];
+        return v
+          ? {
+              sem: row.sem,
+              status: v.status || row.status,
+              actualPaid: v.academicPaid ?? row.actualPaid,
+              finePaid: v.finePaid ?? 0,
+              arrearPaid: v.arrearPaid ?? 0,
+            }
+          : row;
+      })
     );
+    setEditReason('');
+    setIsEditing(false);
   };
 
   const updateRow = (sem, patch) => {
@@ -173,6 +192,7 @@ export function RefundCalculator({ petitioner, existingClaim, onClaimSaved }) {
           for (const alloc of parsed.allocations) {
             next[alloc.sem] = {
               receiptNo: parsed.receiptNo,
+              status: alloc.status,
               hostelExcluded: parsed.hostelExcluded,
               academicPaid: alloc.academicPaid,
               finePaid: alloc.finePaid,
@@ -209,7 +229,7 @@ export function RefundCalculator({ petitioner, existingClaim, onClaimSaved }) {
     e.preventDefault();
     setSubmitError('');
 
-    if (isEditing && !editReason.trim()) {
+    if (hasActualEdits && !editReason.trim()) {
       setSubmitError('Please state the reason for editing the auto-parsed amounts.');
       return;
     }
@@ -253,13 +273,19 @@ export function RefundCalculator({ petitioner, existingClaim, onClaimSaved }) {
           branchGroup,
           semesterInputs: inputs,
           bankDetails: { ...bank, accountNumber: acct, confirmAccountNumber: confirmAcct, ifsc },
-          wasEdited: isEditing,
-          editReason: isEditing ? editReason.trim() : '',
+          wasEdited: hasActualEdits,
+          editReason: hasActualEdits ? editReason.trim() : '',
           verifiedReceipts: verifiedSems,
         }),
       });
 
-      const data = await res.json();
+      const text = await res.text();
+      let data;
+      try {
+        data = JSON.parse(text);
+      } catch {
+        throw new Error('API returned non-JSON response. Make sure the API server is running.');
+      }
       if (!res.ok) throw new Error(data.error || 'Failed to submit claim.');
       onClaimSaved?.(data.claim);
     } catch (err) {
@@ -288,22 +314,22 @@ export function RefundCalculator({ petitioner, existingClaim, onClaimSaved }) {
 
       {/* Locked Post-Submission Banner */}
       {isLocked && (
-        <div className="rounded-2xl border border-emerald-500/40 bg-emerald-500/10 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 print-card">
+        <div className="rounded-xl border border-emerald-500/35 bg-emerald-500/[0.07] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 print-card">
           <div className="flex items-start gap-3">
-            <Lock className="w-5 h-5 text-emerald-500 shrink-0 mt-0.5" />
+            <Lock className="w-4 h-4 text-emerald-500 shrink-0 mt-0.5" />
             <div>
-              <h3 className="font-bold text-slate-900 dark:text-white text-sm sm:text-base">
+              <h3 className="font-bold text-slate-900 dark:text-white text-sm">
                 Claim Submitted &amp; Locked ({existingClaim.adjustmentStatus || 'PENDING'})
               </h3>
               <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5">
-                Your fee ledger and bank details are permanently recorded on your account and cannot be edited here. To request a correction, contact the Core 0 Legal Team to reset your submission.
+                Your fee ledger and bank details are permanently recorded on your account. To request a correction, contact the Core 0 Legal Team to reset your submission.
               </p>
             </div>
           </div>
           <button
             type="button"
             onClick={() => window.print()}
-            className="no-print px-4 py-2.5 rounded-xl bg-saffron-500 hover:bg-saffron-600 text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-2 shrink-0 shadow-lg shadow-saffron-500/20"
+            className="no-print btn-press px-4 py-2 rounded-lg bg-saffron-500 hover:bg-saffron-600 text-white text-xs font-semibold inline-flex items-center justify-center gap-2 shrink-0"
           >
             <Printer className="w-4 h-4" />
             Print / Save Claim Sheet
@@ -312,7 +338,7 @@ export function RefundCalculator({ petitioner, existingClaim, onClaimSaved }) {
       )}
 
       {/* Preloaded Student Profile */}
-      <div className="bg-white dark:bg-navy-900/70 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 print-card">
+      <div className="bg-white dark:bg-[#0c101a] border border-slate-200 dark:border-slate-800 rounded-xl p-4 print-card">
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 text-sm">
           <div>
             <span className="block text-[11px] uppercase tracking-wider text-slate-500">Name</span>
@@ -320,11 +346,11 @@ export function RefundCalculator({ petitioner, existingClaim, onClaimSaved }) {
           </div>
           <div>
             <span className="block text-[11px] uppercase tracking-wider text-slate-500">University Roll</span>
-            <span className="font-semibold text-slate-900 dark:text-white">{uniRoll}</span>
+            <span className="tabular-nums font-semibold text-slate-900 dark:text-white">{uniRoll}</span>
           </div>
           <div>
             <span className="block text-[11px] uppercase tracking-wider text-slate-500">College Roll / Dept</span>
-            <span className="font-semibold text-slate-900 dark:text-white">{colRoll} · {dept}</span>
+            <span className="tabular-nums font-semibold text-slate-900 dark:text-white">{colRoll} · {dept}</span>
           </div>
           <div>
             <span className="block text-[11px] uppercase tracking-wider text-slate-500">
@@ -335,20 +361,25 @@ export function RefundCalculator({ petitioner, existingClaim, onClaimSaved }) {
             </span>
           </div>
         </div>
+        {!rawDept && (
+          <div className="mt-3 p-2.5 rounded-lg bg-red-500/10 border border-red-500/30 text-red-600 dark:text-red-400 text-xs">
+            Your Vakalatnama profile is missing a Department/Branch. Contact the Core 0 team before submitting.
+          </div>
+        )}
       </div>
 
       {/* Receipt Upload Section (Compact once 2nd-6th Sem are verified) */}
       {!isLocked && (
         <div
-          className={`no-print bg-white dark:bg-navy-900/70 rounded-2xl transition-all ${
+          className={`no-print bg-white dark:bg-[#0c101a] rounded-xl ${
             allRequiredParsed
-              ? 'border border-emerald-500/40 p-3.5 sm:px-5'
-              : 'border border-dashed border-saffron-500/60 p-5 space-y-4'
+              ? 'border border-emerald-500/35 px-4 py-3'
+              : 'border border-dashed border-saffron-500/50 p-5 space-y-4'
           }`}
         >
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
-              <h3 className="font-bold text-sm sm:text-base text-slate-900 dark:text-white flex items-center gap-2">
+              <h3 className="font-bold text-sm text-slate-900 dark:text-white flex items-center gap-2">
                 {allRequiredParsed ? (
                   <FileCheck2 className="w-4 h-4 text-emerald-500 shrink-0" />
                 ) : (
@@ -365,12 +396,12 @@ export function RefundCalculator({ petitioner, existingClaim, onClaimSaved }) {
               )}
             </div>
             <label
-              className={`inline-flex items-center justify-center gap-2 rounded-xl text-white text-xs font-semibold shrink-0 transition-colors ${
-                allRequiredParsed ? 'px-3.5 py-2' : 'px-4 py-2.5'
+              className={`btn-press inline-flex items-center justify-center gap-2 rounded-lg text-white text-xs font-semibold shrink-0 ${
+                allRequiredParsed ? 'px-3 py-1.5' : 'px-4 py-2'
               } ${
                 parsingReceipts
                   ? 'bg-slate-500 cursor-not-allowed opacity-75'
-                  : 'bg-saffron-500 hover:bg-saffron-600 cursor-pointer shadow-lg shadow-saffron-500/20'
+                  : 'bg-saffron-500 hover:bg-saffron-600 cursor-pointer'
               }`}
             >
               {parsingReceipts ? (
@@ -401,30 +432,46 @@ export function RefundCalculator({ petitioner, existingClaim, onClaimSaved }) {
             </div>
           )}
 
-          {/* Required Semester Checklist (hidden once compact, unless parsing/errors) */}
+          {/* Required Semester Checklist + Animated Progress Bar */}
           {!allRequiredParsed && (
-            <div className="flex flex-wrap gap-2">
-              {[2, 3, 4, 5, 6, 7, 8].map((sem) => {
-                const done = Boolean(verifiedSems[sem]);
-                const isOptional = sem >= 7;
-                return (
-                  <span
-                    key={sem}
-                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold border ${
-                      done
-                        ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-700 dark:text-emerald-300'
-                        : isOptional
-                        ? 'bg-slate-100 dark:bg-slate-800/60 border-slate-300 dark:border-slate-700 text-slate-500 dark:text-slate-400'
-                        : 'bg-amber-500/10 border-amber-500/30 text-amber-700 dark:text-amber-300'
-                    }`}
-                  >
-                    {done && <FileCheck2 className="w-3.5 h-3.5" />}
-                    {sem}
-                    {sem === 2 ? 'nd' : sem === 3 ? 'rd' : 'th'} Sem{' '}
-                    {done ? 'Verified' : isOptional ? '(If Paid)' : '(Required)'}
-                  </span>
-                );
-              })}
+            <div className="space-y-3">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-medium text-slate-600 dark:text-slate-400">
+                  Required Receipts Progress
+                </span>
+                <span className="tabular-nums font-bold text-saffron-600 dark:text-saffron-400">
+                  {requiredVerifiedCount} / {REQUIRED_SEMS.length} Verified
+                </span>
+              </div>
+              <div className="h-1.5 w-full rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
+                <div
+                  className="h-full bg-saffron-500 rounded-full transition-[width] duration-300 ease-[var(--ease-out)]"
+                  style={{ width: `${(requiredVerifiedCount / REQUIRED_SEMS.length) * 100}%` }}
+                />
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {[2, 3, 4, 5, 6, 7, 8].map((sem) => {
+                  const done = Boolean(verifiedSems[sem]);
+                  const isOptional = sem >= 7;
+                  return (
+                    <span
+                      key={sem}
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold border transition-colors duration-150 ${
+                        done
+                          ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-700 dark:text-emerald-300'
+                          : isOptional
+                          ? 'bg-slate-100 dark:bg-slate-800/60 border-slate-300 dark:border-slate-700 text-slate-500 dark:text-slate-400'
+                          : 'bg-amber-500/10 border-amber-500/30 text-amber-700 dark:text-amber-300'
+                      }`}
+                    >
+                      {done && <FileCheck2 className="w-3.5 h-3.5" />}
+                      {sem}
+                      {sem === 2 ? 'nd' : sem === 3 ? 'rd' : 'th'} Sem{' '}
+                      {done ? 'Verified' : isOptional ? '(If Paid)' : '(Required)'}
+                    </span>
+                  );
+                })}
+              </div>
             </div>
           )}
 
@@ -453,13 +500,13 @@ export function RefundCalculator({ petitioner, existingClaim, onClaimSaved }) {
         </div>
       )}
 
-      {/* Step 2: Fee Ledger + Summary + Bank Form (Shown only when Sems 2-6 are verified OR already submitted) */}
+      {/* Fee Ledger + Summary + Bank Form (Shown only when Sems 2-6 are verified OR already submitted) */}
       {(isLocked || allRequiredParsed) && (
-        <form onSubmit={handleSubmit} className="space-y-6">
+        <form data-enter onSubmit={handleSubmit} className="space-y-6">
           {/* Semester-Wise Ledger Table */}
           <div
             ref={ledgerRef}
-            className="scroll-mt-20 bg-white dark:bg-navy-900/70 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden print-card"
+            className="scroll-mt-16 bg-white dark:bg-[#0c101a] border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden print-card"
           >
             <div className="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
               <div>
@@ -484,6 +531,16 @@ export function RefundCalculator({ petitioner, existingClaim, onClaimSaved }) {
                   Report Discrepancy / Edit
                 </button>
               )}
+              {!isLocked && isEditing && (
+                <button
+                  type="button"
+                  onClick={handleResetToParsed}
+                  className="no-print px-3 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-semibold inline-flex items-center gap-1.5"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  Reset to Parsed Values
+                </button>
+              )}
             </div>
 
             <div className="overflow-x-auto">
@@ -502,23 +559,39 @@ export function RefundCalculator({ petitioner, existingClaim, onClaimSaved }) {
                 <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
                   {summary.breakdown.map((row) => {
                     const rowDisabled = isLocked || !isEditing;
+                    const changedFields = editDiff.bySem[row.sem] || [];
+                    const isRowEdited = changedFields.length > 0;
+                    const fieldRing = (field) =>
+                      changedFields.includes(field)
+                        ? 'border-amber-500 bg-amber-500/10'
+                        : 'border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#07080d]';
+
                     return (
                       <tr key={row.sem} className="hover:bg-slate-50/70 dark:hover:bg-white/[0.02]">
                         <td className="px-4 py-3 whitespace-nowrap">
                           <div className="font-semibold text-slate-900 dark:text-white flex items-center gap-1.5">
                             <span>{row.label}</span>
-                            {verifiedSems[row.sem] && (
+                            {isRowEdited ? (
                               <span
-                                title={`Receipt ${verifiedSems[row.sem].receiptNo} verified`}
-                                className="no-print inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold bg-emerald-500/15 text-emerald-600 dark:text-emerald-400"
+                                title={`Edited: ${changedFields.join(', ')}`}
+                                className="no-print inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-bold bg-amber-500/20 text-amber-600 dark:text-amber-400"
                               >
-                                PDF
+                                EDITED
                               </span>
+                            ) : (
+                              verifiedSems[row.sem] && (
+                                <span
+                                  title={`Receipt ${verifiedSems[row.sem].receiptNo} verified`}
+                                  className="no-print inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold bg-emerald-500/15 text-emerald-600 dark:text-emerald-400"
+                                >
+                                  PDF
+                                </span>
+                              )
                             )}
                           </div>
                           <div className="text-[11px] text-slate-500">{row.session}</div>
                         </td>
-                        <td className="px-4 py-3 font-medium text-slate-600 dark:text-slate-300">
+                        <td className="tabular-nums px-4 py-3 font-medium text-slate-600 dark:text-slate-300">
                           {inr(row.originalFee)}
                         </td>
                         <td className="px-4 py-3">
@@ -526,7 +599,7 @@ export function RefundCalculator({ petitioner, existingClaim, onClaimSaved }) {
                             disabled={rowDisabled}
                             value={row.status}
                             onChange={(e) => updateRow(row.sem, { status: e.target.value })}
-                            className="no-print px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-[#07080d] border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-900 dark:text-white disabled:opacity-65 disabled:cursor-not-allowed"
+                            className={`no-print px-2.5 py-1.5 rounded-lg border text-xs font-medium text-slate-900 dark:text-white disabled:opacity-65 disabled:cursor-not-allowed ${fieldRing('status')}`}
                           >
                             <option value={PAYMENT_STATUS.PAID_REVISED}>Paid Revised Fee</option>
                             <option value={PAYMENT_STATUS.PAID_ORIGINAL}>Paid Original Fee</option>
@@ -541,7 +614,7 @@ export function RefundCalculator({ petitioner, existingClaim, onClaimSaved }) {
                             disabled={rowDisabled || row.status !== PAYMENT_STATUS.PAID_REVISED}
                             value={row.actualPaid}
                             onChange={(e) => updateRow(row.sem, { actualPaid: e.target.value })}
-                            className="w-28 px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-[#07080d] border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-900 dark:text-white disabled:opacity-65 disabled:cursor-not-allowed"
+                            className={`w-28 px-2.5 py-1.5 rounded-lg border text-xs font-semibold text-slate-900 dark:text-white disabled:opacity-65 disabled:cursor-not-allowed ${fieldRing('actualPaid')}`}
                           />
                         </td>
                         <td className="px-4 py-3">
@@ -551,7 +624,7 @@ export function RefundCalculator({ petitioner, existingClaim, onClaimSaved }) {
                             disabled={rowDisabled}
                             value={row.finePaid}
                             onChange={(e) => updateRow(row.sem, { finePaid: e.target.value })}
-                            className="w-24 px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-[#07080d] border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-900 dark:text-white disabled:opacity-65 disabled:cursor-not-allowed"
+                            className={`w-24 px-2.5 py-1.5 rounded-lg border text-xs font-semibold text-slate-900 dark:text-white disabled:opacity-65 disabled:cursor-not-allowed ${fieldRing('finePaid')}`}
                           />
                         </td>
                         <td className="px-4 py-3">
@@ -561,27 +634,46 @@ export function RefundCalculator({ petitioner, existingClaim, onClaimSaved }) {
                             disabled={rowDisabled}
                             value={row.arrearPaid}
                             onChange={(e) => updateRow(row.sem, { arrearPaid: e.target.value })}
-                            className="w-24 px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-[#07080d] border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-900 dark:text-white disabled:opacity-65 disabled:cursor-not-allowed"
+                            className={`w-24 px-2.5 py-1.5 rounded-lg border text-xs font-semibold text-slate-900 dark:text-white disabled:opacity-65 disabled:cursor-not-allowed ${fieldRing('arrearPaid')}`}
                           />
                         </td>
-                        <td className="px-4 py-3 text-right font-bold text-saffron-600 dark:text-saffron-400">
+                        <td className="tabular-nums px-4 py-3 text-right font-bold text-saffron-600 dark:text-saffron-400">
                           {inr(row.totalRefundable)}
                         </td>
                       </tr>
                     );
                   })}
                 </tbody>
-              </table>
+                <tfoot>
+              <tr className="bg-slate-50 dark:bg-navy-900/90 border-t-2 border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-900 dark:text-white">
+                <td className="px-4 py-3" colSpan={3}>
+                  Total (2nd – 8th Semester)
+                </td>
+                <td className="tabular-nums px-4 py-3">
+                  {inr(summary.breakdown.reduce((s, r) => s + r.actualPaid, 0))}
+                </td>
+                <td className="tabular-nums px-4 py-3">
+                  {inr(summary.breakdown.reduce((s, r) => s + r.finePaid, 0))}
+                </td>
+                <td className="tabular-nums px-4 py-3">
+                  {inr(summary.breakdown.reduce((s, r) => s + (r.arrearPaid || 0), 0))}
+                </td>
+                <td className="tabular-nums px-4 py-3 text-right text-saffron-600 dark:text-saffron-400">
+                  {inr(summary.grossRefundable)}
+                </td>
+              </tr>
+            </tfoot>
+          </table>
             </div>
 
-            {(isEditing || existingClaim?.editReason) && (
+            {(hasActualEdits || existingClaim?.editReason) && (
               <div className="p-4 border-t border-slate-200 dark:border-slate-800 bg-amber-500/5">
                 <label className="block text-xs font-bold uppercase tracking-wider text-amber-700 dark:text-amber-400 mb-1.5">
                   Reason for Editing Auto-Parsed Amounts {!isLocked && '*'}
                 </label>
                 <textarea
                   rows={2}
-                  required={isEditing && !isLocked}
+                  required={hasActualEdits && !isLocked}
                   disabled={isLocked}
                   value={editReason}
                   onChange={(e) => setEditReason(e.target.value)}
@@ -593,45 +685,45 @@ export function RefundCalculator({ petitioner, existingClaim, onClaimSaved }) {
           </div>
 
           {/* Live Settlement Summary Banner */}
-          <div className="space-y-4">
-            {/* Primary Focus: Full-width Orange Total Excess Card */}
-            <div className="bg-gradient-to-br from-saffron-500 to-saffron-600 text-white rounded-2xl p-5 shadow-lg shadow-saffron-500/20 print-card">
+          <div className="space-y-3">
+            {/* Primary Focus: Full-width Solid Saffron Total Excess Card */}
+            <div className="card-lift bg-saffron-600 border border-saffron-500 text-white rounded-xl p-5 print-card">
               <div className="text-xs text-saffron-100 font-semibold uppercase tracking-wider">
                 Total Excess Amount (2nd–8th Sem)
               </div>
-              <div className="text-3xl font-extrabold mt-1">
+              <div className="tabular-nums text-3xl font-extrabold mt-1">
                 {inr(summary.grossRefundable)}
               </div>
-              <div className="text-xs text-saffron-100/90 mt-1">
+              <div className="text-xs text-saffron-100 mt-1">
                 Includes fines &amp; arrears; to be adjusted against next unpaid sem with remainder refunded.
               </div>
             </div>
 
             {/* Two Breakdown Cards Below: Next Sem Adjustment & Net Remainder */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div className="bg-white dark:bg-navy-900/80 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 print-card">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="card-lift bg-white dark:bg-[#0c101a] border border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 rounded-xl p-4 print-card">
                 <div className="text-xs font-semibold text-slate-500 dark:text-slate-400">
                   {summary.adjustedSem
                     ? `${summary.adjustedSem}th Sem Fee Adjustment`
                     : 'Next Sem Adjustment'}
                 </div>
-                <div className="text-2xl font-extrabold text-navy-500 dark:text-blue-400 mt-1">
+                <div className="tabular-nums text-2xl font-extrabold text-slate-900 dark:text-white mt-1">
                   {summary.adjustedSem
                     ? inr(summary.adjustedForSeventhSem)
                     : '₹0 (All Sems Paid)'}
                 </div>
                 {summary.remainingSeventhSemPayable > 0 && (
-                  <div className="text-xs text-amber-500 mt-1 font-medium">
+                  <div className="tabular-nums text-xs text-amber-500 mt-1 font-medium">
                     Remaining {summary.adjustedSem}th Sem Payable: {inr(summary.remainingSeventhSemPayable)}
                   </div>
                 )}
               </div>
 
-              <div className="bg-white dark:bg-navy-900/80 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 print-card">
+              <div className="card-lift bg-white dark:bg-[#0c101a] border border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 rounded-xl p-4 print-card">
                 <div className="text-xs font-semibold text-slate-500 dark:text-slate-400">
                   Net Remainder Amount Eligible for Refund/Further Adjustment
                 </div>
-                <div className="text-2xl font-extrabold text-slate-900 dark:text-white mt-1">
+                <div className="tabular-nums text-2xl font-extrabold text-slate-900 dark:text-white mt-1">
                   {inr(summary.netCashRefundDue)}
                 </div>
                 <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
@@ -642,7 +734,7 @@ export function RefundCalculator({ petitioner, existingClaim, onClaimSaved }) {
           </div>
 
           {/* Refund Bank Details */}
-          <div className="bg-white dark:bg-navy-900/70 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 print-card">
+          <div className="bg-white dark:bg-[#0c101a] border border-slate-200 dark:border-slate-800 rounded-xl p-5 print-card">
             <div className="flex items-center gap-2 mb-4">
               <Landmark className="w-4 h-4 text-saffron-500" />
               <h3 className="font-bold text-slate-900 dark:text-white text-sm sm:text-base">
@@ -707,8 +799,21 @@ export function RefundCalculator({ petitioner, existingClaim, onClaimSaved }) {
                     value={bank.confirmAccountNumber}
                     onChange={(e) => setBank({ ...bank, confirmAccountNumber: e.target.value })}
                     placeholder="Re-enter account number"
-                    className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-[#07080d] border border-slate-300 dark:border-slate-700"
+                    className="field-input tabular-nums w-full px-3 py-2 text-sm"
                   />
+                  {bank.confirmAccountNumber && (
+                    <p
+                      className={`text-[11px] mt-1 font-medium ${
+                        bank.accountNumber.replace(/\s+/g, '') === bank.confirmAccountNumber.replace(/\s+/g, '')
+                          ? 'text-emerald-600 dark:text-emerald-400'
+                          : 'text-red-500'
+                      }`}
+                    >
+                      {bank.accountNumber.replace(/\s+/g, '') === bank.confirmAccountNumber.replace(/\s+/g, '')
+                        ? 'Account numbers match'
+                        : 'Account numbers do not match'}
+                    </p>
+                  )}
                 </div>
               )}
 
@@ -793,7 +898,7 @@ export function RefundCalculator({ petitioner, existingClaim, onClaimSaved }) {
       {/* Submit Confirmation Modal */}
       {showSubmitModal && (
         <div className="no-print fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="max-w-md w-full bg-white dark:bg-navy-900 border border-slate-200 dark:border-slate-700 rounded-2xl p-6 shadow-2xl space-y-4">
+          <div className="modal-enter max-w-md w-full bg-white dark:bg-[#0c101a] border border-slate-200 dark:border-slate-800 rounded-xl p-6 shadow-2xl space-y-4">
             <div className="flex items-center gap-2.5 text-saffron-500">
               <ShieldAlert className="w-5 h-5" />
               <h3 className="font-bold text-base text-slate-900 dark:text-white">
@@ -845,7 +950,7 @@ export function RefundCalculator({ petitioner, existingClaim, onClaimSaved }) {
       {/* Edit Confirmation Modal */}
       {showEditModal && (
         <div className="no-print fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="max-w-md w-full bg-white dark:bg-navy-900 border border-slate-200 dark:border-slate-700 rounded-2xl p-6 shadow-2xl space-y-4">
+          <div className="modal-enter max-w-md w-full bg-white dark:bg-[#0c101a] border border-slate-200 dark:border-slate-800 rounded-xl p-6 shadow-2xl space-y-4">
             <div className="flex items-center gap-2.5 text-amber-500">
               <ShieldAlert className="w-5 h-5" />
               <h3 className="font-bold text-base text-slate-900 dark:text-white">
