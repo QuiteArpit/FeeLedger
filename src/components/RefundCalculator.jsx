@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Printer, Send, CheckCircle2, AlertCircle, RotateCcw } from 'lucide-react';
+import { Printer, Send, CheckCircle2, AlertCircle, RotateCcw, Upload, FileCheck2 } from 'lucide-react';
 import {
   PAYMENT_STATUS,
   STREAM_GROUPS,
@@ -8,6 +8,7 @@ import {
   mapDeptToStreamGroup,
 } from '../constants/feeTables.js';
 import { auth } from '../firebase.js';
+import { extractLinesFromPdfFile, parseBcrecReceipt } from '../utils/receiptParser.js';
 
 const inr = (n) => `₹${Number(n || 0).toLocaleString('en-IN')}`;
 
@@ -34,11 +35,66 @@ export function RefundCalculator({ petitioner, existingClaim, onClaimSaved }) {
 
   const [submitting, setSubmitting] = useState(false);
   const [submitMessage, setSubmitMessage] = useState(null);
+  const [parsingReceipts, setParsingReceipts] = useState(false);
+  const [receiptLogs, setReceiptLogs] = useState([]);
+  const [verifiedSems, setVerifiedSems] = useState({});
 
   const summary = useMemo(
     () => calculateRefundSummary(branchGroup, inputs),
     [branchGroup, inputs]
   );
+
+  const handleReceiptUpload = async (e) => {
+    const files = Array.from(e.target.files || []);
+    if (files.length === 0) return;
+    setParsingReceipts(true);
+    const logs = [];
+    const petRolls = [petitioner.collegeRoll, petitioner.universityRoll, petitioner.rollNo]
+      .filter(Boolean)
+      .map((r) => String(r).trim());
+
+    for (const file of files) {
+      try {
+        const lines = await extractLinesFromPdfFile(file);
+        const parsed = parseBcrecReceipt(lines, branchGroup);
+
+        const recRolls = [parsed.collegeRoll, parsed.universityRoll].filter(Boolean);
+        if (petRolls.length > 0 && recRolls.length > 0 && !recRolls.some((r) => petRolls.includes(r))) {
+          throw new Error(
+            `Roll Number mismatch (Receipt: ${recRolls.join(' / ')}, Account: ${petRolls.join(' / ')}).`
+          );
+        }
+
+        setInputs((prev) =>
+          prev.map((row) =>
+            row.sem === parsed.sem
+              ? {
+                  ...row,
+                  status: parsed.status,
+                  actualPaid: parsed.academicPaid,
+                  finePaid: parsed.finePaid,
+                }
+              : row
+          )
+        );
+        setVerifiedSems((prev) => ({
+          ...prev,
+          [parsed.sem]: { receiptNo: parsed.receiptNo, hostelExcluded: parsed.hostelExcluded },
+        }));
+
+        const parts = [`Sem ${parsed.sem}: ${inr(parsed.academicPaid)} Academic`];
+        if (parsed.finePaid > 0) parts.push(`${inr(parsed.finePaid)} Fine`);
+        if (parsed.hostelExcluded > 0) parts.push(`${inr(parsed.hostelExcluded)} Hostel excluded`);
+        logs.push({ ok: true, file: file.name, msg: parts.join(' · ') });
+      } catch (err) {
+        logs.push({ ok: false, file: file.name, msg: err.message });
+      }
+    }
+
+    setReceiptLogs(logs);
+    setParsingReceipts(false);
+    e.target.value = '';
+  };
 
   const handleGroupChange = (newGroup) => {
     setBranchGroup(newGroup);
@@ -166,6 +222,56 @@ export function RefundCalculator({ petitioner, existingClaim, onClaimSaved }) {
         </div>
       </div>
 
+      {/* Upload BCREC PDF Receipts */}
+      <div className="no-print bg-white dark:bg-navy-900/70 border border-dashed border-saffron-500/50 rounded-2xl p-4 sm:p-5">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h3 className="font-bold text-sm text-slate-900 dark:text-white flex items-center gap-2">
+              <Upload className="w-4 h-4 text-saffron-500" />
+              Auto-Fill from BCREC Fee Receipts (PDF)
+            </h3>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+              Select your downloaded semester PDFs (2nd–7th Sem). Hostel charges are excluded automatically and fines are separated.
+            </p>
+          </div>
+          <label className="cursor-pointer inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-saffron-500 hover:bg-saffron-600 text-white text-xs font-semibold shrink-0">
+            <Upload className="w-3.5 h-3.5" />
+            {parsingReceipts ? 'Parsing PDFs...' : 'Select PDF Receipts'}
+            <input
+              type="file"
+              accept="application/pdf"
+              multiple
+              disabled={parsingReceipts}
+              onChange={handleReceiptUpload}
+              className="hidden"
+            />
+          </label>
+        </div>
+
+        {receiptLogs.length > 0 && (
+          <div className="mt-3 space-y-1.5">
+            {receiptLogs.map((log, i) => (
+              <div
+                key={i}
+                className={`text-xs px-3 py-1.5 rounded-lg flex items-center gap-2 ${
+                  log.ok
+                    ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                    : 'bg-red-500/10 text-red-600 dark:text-red-400'
+                }`}
+              >
+                {log.ok ? (
+                  <FileCheck2 className="w-3.5 h-3.5 shrink-0" />
+                ) : (
+                  <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                )}
+                <span className="font-semibold">{log.file}:</span>
+                <span>{log.msg}</span>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
       {/* Semester-Wise Ledger Table */}
       <div className="bg-white dark:bg-navy-900/70 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden print-card">
         <div className="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
@@ -202,7 +308,17 @@ export function RefundCalculator({ petitioner, existingClaim, onClaimSaved }) {
               {summary.breakdown.map((row) => (
                 <tr key={row.sem} className="hover:bg-slate-50/70 dark:hover:bg-white/[0.02]">
                   <td className="px-4 py-3 whitespace-nowrap">
-                    <div className="font-semibold text-slate-900 dark:text-white">{row.label}</div>
+                    <div className="font-semibold text-slate-900 dark:text-white flex items-center gap-1.5">
+                      <span>{row.label}</span>
+                      {verifiedSems[row.sem] && (
+                        <span
+                          title={`Receipt ${verifiedSems[row.sem].receiptNo} verified`}
+                          className="no-print inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold bg-emerald-500/15 text-emerald-600 dark:text-emerald-400"
+                        >
+                          PDF
+                        </span>
+                      )}
+                    </div>
                     <div className="text-[11px] text-slate-500">{row.session}</div>
                   </td>
                   <td className="px-4 py-3 font-medium text-slate-600 dark:text-slate-300">
