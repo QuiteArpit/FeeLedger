@@ -52,8 +52,67 @@ export async function extractLinesFromPdfFile(file) {
 
 const parseAmount = (str) => Number(String(str || '0').replace(/,/g, ''));
 
+function getMasterForSem(branchGroup, sem) {
+  const fees = STREAM_GROUPS[branchGroup]?.fees || STREAM_GROUPS.GROUP_A.fees;
+  // 8th sem (out-of-scope) mirrors 7th sem revised/original for splitting combined receipts
+  return fees[sem] || fees[7];
+}
+
 /**
- * Parses a BCREC Money Receipt (from lines or raw text) into structured semester & fee components.
+ * Splits a combined academic total across startSem..endSem using master fee tables,
+ * then returns only the in-scope (2nd-7th) semester allocations.
+ */
+function allocateAcrossSemesters(startSem, endSem, academicPaid, finePaid, branchGroup) {
+  const allSems = [];
+  for (let s = startSem; s <= endSem; s++) allSems.push(s);
+
+  const inScopeSems = allSems.filter((s) => s >= 2 && s <= 7);
+  if (inScopeSems.length === 0) {
+    throw new Error(
+      startSem === endSem
+        ? `Semester ${startSem} is outside the 2nd–7th Semester refund scope.`
+        : `Semesters ${startSem} to ${endSem} are outside the 2nd–7th Semester refund scope.`
+    );
+  }
+
+  const totalRevised = allSems.reduce((sum, s) => sum + getMasterForSem(branchGroup, s).revised, 0);
+  const totalOriginal = allSems.reduce((sum, s) => sum + getMasterForSem(branchGroup, s).original, 0);
+
+  let perSemPaid = new Map();
+
+  if (Math.abs(academicPaid - totalRevised) <= 10) {
+    for (const s of allSems) perSemPaid.set(s, getMasterForSem(branchGroup, s).revised);
+  } else if (Math.abs(academicPaid - totalOriginal) <= 10) {
+    for (const s of allSems) perSemPaid.set(s, getMasterForSem(branchGroup, s).original);
+  } else {
+    // Proportional allocation weighted by each semester's revised fee
+    let remaining = academicPaid;
+    allSems.forEach((s, idx) => {
+      if (idx === allSems.length - 1) {
+        perSemPaid.set(s, Math.max(0, Math.round(remaining)));
+      } else {
+        const share = Math.round((academicPaid * getMasterForSem(branchGroup, s).revised) / totalRevised);
+        perSemPaid.set(s, share);
+        remaining -= share;
+      }
+    });
+  }
+
+  return inScopeSems.map((sem, idx) => {
+    const master = getMasterForSem(branchGroup, sem);
+    const paid = perSemPaid.get(sem) || 0;
+    const status = paid <= master.original ? PAYMENT_STATUS.PAID_ORIGINAL : PAYMENT_STATUS.PAID_REVISED;
+    return {
+      sem,
+      status,
+      academicPaid: paid,
+      finePaid: idx === 0 ? finePaid : 0,
+    };
+  });
+}
+
+/**
+ * Parses a BCREC Money Receipt (single semester or combined "X to Y" semesters).
  * Separates Academic Fees, Hostel Charges (excluded), and Late Fines (100% refundable).
  */
 export function parseBcrecReceipt(input, branchGroup = 'GROUP_A') {
@@ -67,20 +126,21 @@ export function parseBcrecReceipt(input, branchGroup = 'GROUP_A') {
   const receiptNoMatch = fullText.match(/Receipt\s*No\s+([A-Z0-9-]+)/i);
   const rollMatch = fullText.match(/Roll\s*Number\s+(\d+)/i);
   const uniRollMatch = fullText.match(/University\s*Roll\s+(\d+)/i);
-  const semMatch = fullText.match(/Semester\s+(\d+)(?:st|nd|rd|th)?\s*Semester/i);
 
-  if (!semMatch) {
+  const rangeMatch = fullText.match(/Semester\s+(\d+)\s*(?:st|nd|rd|th)?\s*to\s*(\d+)\s*(?:st|nd|rd|th)?/i);
+  const singleMatch = fullText.match(/Semester\s+(\d+)(?:st|nd|rd|th)?\s*Semester/i);
+
+  if (!rangeMatch && !singleMatch) {
     throw new Error('Could not detect Semester number on this receipt.');
   }
 
-  const sem = Number(semMatch[1]);
-  if (sem < 2 || sem > 7) {
-    throw new Error(
-      `Semester ${sem} is outside the 2nd–7th Semester refund scope.`
-    );
+  const startSem = rangeMatch ? Number(rangeMatch[1]) : Number(singleMatch[1]);
+  const endSem = rangeMatch ? Number(rangeMatch[2]) : startSem;
+
+  if (endSem < startSem) {
+    throw new Error(`Invalid semester range (${startSem} to ${endSem}) on receipt.`);
   }
 
-  // Parse PARTICULARS table lines until "Total"
   let inParticulars = false;
   let academicPaid = 0;
   let hostelExcluded = 0;
@@ -104,7 +164,6 @@ export function parseBcrecReceipt(input, branchGroup = 'GROUP_A') {
       break;
     }
 
-    // Match: "<DESCRIPTION> <AMOUNT> <SEMESTER/ONE TIME>"
     const itemMatch = line.match(/^([A-Z0-9 .&/()-]+?)\s+([\d,]+\.\d{2})\b/i);
     if (!itemMatch) continue;
 
@@ -127,22 +186,31 @@ export function parseBcrecReceipt(input, branchGroup = 'GROUP_A') {
     throw new Error('Could not find fee particulars on this receipt.');
   }
 
-  const master = STREAM_GROUPS[branchGroup]?.fees?.[sem];
-  const status =
-    master && academicPaid <= master.original
-      ? PAYMENT_STATUS.PAID_ORIGINAL
-      : PAYMENT_STATUS.PAID_REVISED;
+  const roundedAcademic = Math.round(academicPaid);
+  const roundedFine = Math.round(finePaid);
+  const allocations = allocateAcrossSemesters(
+    startSem,
+    endSem,
+    roundedAcademic,
+    roundedFine,
+    branchGroup
+  );
 
   return {
     receiptNo: receiptNoMatch?.[1] || '',
     collegeRoll: rollMatch?.[1] || '',
     universityRoll: uniRollMatch?.[1] || '',
-    sem,
-    academicPaid: Math.round(academicPaid),
+    startSem,
+    endSem,
+    isCombined: endSem > startSem,
+    sem: allocations[0].sem,
+    academicPaid: allocations[0].academicPaid,
+    finePaid: roundedFine,
+    totalAcademicOnReceipt: roundedAcademic,
     hostelExcluded: Math.round(hostelExcluded),
-    finePaid: Math.round(finePaid),
     receiptTotal: Math.round(receiptTotal || academicPaid + hostelExcluded + finePaid),
-    status,
+    status: allocations[0].status,
+    allocations,
     items,
   };
 }

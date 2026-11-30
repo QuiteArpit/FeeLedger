@@ -39,6 +39,15 @@ export default async function handler(req, res) {
       return res.status(200).json({ ok: true });
     }
 
+    if (req.method === 'DELETE') {
+      const uid = req.body?.uid || req.query?.uid;
+      if (!uid) {
+        return res.status(400).json({ error: 'Missing uid to delete.' });
+      }
+      await db.collection('fee_refund_claims').doc(String(uid)).delete();
+      return res.status(200).json({ ok: true });
+    }
+
     return res.status(405).json({ error: 'Method not allowed' });
   } catch (err) {
     return res.status(401).json({ error: err.message || 'Unauthorized' });

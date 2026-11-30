@@ -69,4 +69,34 @@ describe('parseBcrecReceipt', () => {
   it('rejects 8th Semester receipts as out of scope', () => {
     expect(() => parseBcrecReceipt(SEM8_OUT_OF_SCOPE, 'GROUP_A')).toThrow(/outside the 2nd–7th Semester/i);
   });
+
+  it('splits combined "7 to 8" hostelier receipt into 7th Sem academic only and excludes 8th Sem & hostel', () => {
+    const COMBINED_7_TO_8 = `
+MONEY RECEIPT
+DR.B.C.ROY ENGINEERING COLLEGE, DURGAPUR
+Receipt No JRN-17072026-47 Date 17/07/2026
+Student Name STUDENT TWO Roll Number 2300002
+Semester 7 to 8
+Boarding Category HOSTELIER
+Stream Electrical Engineering
+PARTICULARS AMOUNT SEMESTER
+DEVELOPMENT 16,500.00 01/07/2026 - 30/06/2027
+EXAMINATION FEES OF MAKAUT 2,400.00 01/07/2026 - 30/06/2027
+HOSTEL MESS CHARGE 60,500.00 01/07/2026 - 30/06/2027
+HOSTEL SEAT RENT 20,000.00 01/07/2026 - 30/06/2027
+LIBRARY FEES 1,500.00 01/07/2026 - 30/06/2027
+STUDENT WELFARE FUND 1,000.00 01/07/2026 - 30/06/2027
+TUITION FEES 110,000.00 01/07/2026 - 30/06/2027
+Total 211,900.00
+`;
+    const parsed = parseBcrecReceipt(COMBINED_7_TO_8, 'GROUP_B');
+    expect(parsed.isCombined).toBe(true);
+    expect(parsed.startSem).toBe(7);
+    expect(parsed.endSem).toBe(8);
+    expect(parsed.hostelExcluded).toBe(80500);
+    expect(parsed.totalAcademicOnReceipt).toBe(131400);
+    expect(parsed.allocations).toEqual([
+      { sem: 7, status: PAYMENT_STATUS.PAID_REVISED, academicPaid: 65700, finePaid: 0 },
+    ]);
+  });
 });
