@@ -231,7 +231,7 @@ export function AdminLedger() {
               <th className="px-4 py-3">Roll No.</th>
               <th className="px-4 py-3">Branch</th>
               <th className="px-4 py-3">Gross</th>
-              <th className="px-4 py-3">7th Adj.</th>
+              <th className="px-4 py-3">Next Sem Adj.</th>
               <th className="px-4 py-3">Net Cash</th>
               <th className="px-4 py-3">Adjustment Status</th>
               <th className="px-4 py-3 text-right">Reset</th>

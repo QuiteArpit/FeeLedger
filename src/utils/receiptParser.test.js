@@ -66,11 +66,15 @@ describe('parseBcrecReceipt', () => {
     expect(parsed.status).toBe(PAYMENT_STATUS.PAID_ORIGINAL);
   });
 
-  it('rejects 8th Semester receipts as out of scope', () => {
-    expect(() => parseBcrecReceipt(SEM8_OUT_OF_SCOPE, 'GROUP_A')).toThrow(/outside the 2nd–7th Semester/i);
+  it('parses standalone 8th Semester receipts within 2nd-8th scope', () => {
+    const parsed = parseBcrecReceipt(SEM8_OUT_OF_SCOPE, 'GROUP_A');
+    expect(parsed.sem).toBe(8);
+    expect(parsed.allocations).toEqual([
+      { sem: 8, status: PAYMENT_STATUS.PAID_ORIGINAL, academicPaid: 45100, finePaid: 0, arrearPaid: 0 },
+    ]);
   });
 
-  it('splits combined "7 to 8" hostelier receipt into 7th Sem academic only and excludes 8th Sem & hostel', () => {
+  it('splits combined "7 to 8" hostelier receipt into both 7th and 8th Sem academic fees and excludes hostel', () => {
     const COMBINED_7_TO_8 = `
 MONEY RECEIPT
 DR.B.C.ROY ENGINEERING COLLEGE, DURGAPUR
@@ -96,7 +100,33 @@ Total 211,900.00
     expect(parsed.hostelExcluded).toBe(80500);
     expect(parsed.totalAcademicOnReceipt).toBe(131400);
     expect(parsed.allocations).toEqual([
-      { sem: 7, status: PAYMENT_STATUS.PAID_REVISED, academicPaid: 65700, finePaid: 0 },
+      { sem: 7, status: PAYMENT_STATUS.PAID_REVISED, academicPaid: 65700, finePaid: 0, arrearPaid: 0 },
+      { sem: 8, status: PAYMENT_STATUS.PAID_REVISED, academicPaid: 65700, finePaid: 0, arrearPaid: 0 },
     ]);
+  });
+
+  it('separates ARREAR DEVELOPMENT FEES and ARREAR TUITION FEES into arrearPaid on Sem 6', () => {
+    const SAGNIK_SEM6_ARREAR = `
+MONEY RECEIPT
+DR.B.C.ROY ENGINEERING COLLEGE, DURGAPUR
+Receipt No JRN-09022026-69 Date 09/02/2026
+Student Name SAGNIK BERA Roll Number 2303083
+Semester 6th Semester
+PARTICULARS AMOUNT SEMESTER
+ARREAR DEVELOPMENT FEES 27,225.00 01/01/2026 - 30/06/2026
+ARREAR TUITION FEES 45,100.00 01/01/2026 - 30/06/2026
+DEVELOPMENT 9,075.00 01/01/2026 - 30/06/2026
+EXAMINATION FEES OF MAKAUT 1,200.00 01/01/2026 - 30/06/2026
+LIBRARY FEES 750.00 01/01/2026 - 30/06/2026
+STUDENT WELFARE FUND 500.00 01/01/2026 - 30/06/2026
+TUITION FEES 60,500.00 01/01/2026 - 30/06/2026
+Total 144,350.00
+`;
+    const parsed = parseBcrecReceipt(SAGNIK_SEM6_ARREAR, 'GROUP_A');
+    expect(parsed.sem).toBe(6);
+    expect(parsed.academicPaid).toBe(72025);
+    expect(parsed.arrearPaid).toBe(72325);
+    expect(parsed.finePaid).toBe(0);
+    expect(parsed.status).toBe(PAYMENT_STATUS.PAID_REVISED);
   });
 });
