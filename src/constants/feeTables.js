@@ -10,6 +10,7 @@ export const SEMESTERS = [
   { sem: 5, label: '5th Sem', session: '2025–26 (Odd)' },
   { sem: 6, label: '6th Sem', session: '2025–26 (Even)' },
   { sem: 7, label: '7th Sem', session: '2026–27 (Odd)' },
+  { sem: 8, label: '8th Sem', session: '2026–27 (Even)' },
 ];
 
 export const PAYMENT_STATUS = {
@@ -30,6 +31,7 @@ export const STREAM_GROUPS = {
       5: { original: 50650, revised: 74025 },
       6: { original: 48650, revised: 72025 },
       7: { original: 49750, revised: 72025 },
+      8: { original: 49750, revised: 72025 },
     },
   },
   GROUP_B: {
@@ -43,6 +45,7 @@ export const STREAM_GROUPS = {
       5: { original: 46450, revised: 67700 },
       6: { original: 44450, revised: 65700 },
       7: { original: 45450, revised: 65700 },
+      8: { original: 45450, revised: 65700 },
     },
   },
 };
@@ -81,13 +84,14 @@ export function mapDeptToStreamGroup(deptStr = '') {
 export function buildDefaultSemesterInputs(branchGroup = 'GROUP_A') {
   const table = STREAM_GROUPS[branchGroup]?.fees || STREAM_GROUPS.GROUP_A.fees;
   return SEMESTERS.map(({ sem }) => {
-    const status = sem === 7 ? PAYMENT_STATUS.NOT_PAID : PAYMENT_STATUS.PAID_REVISED;
+    const status = sem >= 7 ? PAYMENT_STATUS.NOT_PAID : PAYMENT_STATUS.PAID_REVISED;
     const actualPaid = status === PAYMENT_STATUS.PAID_REVISED ? table[sem].revised : 0;
     return {
       sem,
       status,
       actualPaid,
       finePaid: 0,
+      arrearPaid: 0,
     };
   });
 }
@@ -123,9 +127,12 @@ export function calculateRefundSummary(branchGroup, semesterInputs = []) {
     const fineParsed = Number(input.finePaid);
     const finePaid = Number.isFinite(fineParsed) && fineParsed >= 0 ? Math.round(fineParsed) : 0;
 
+    const arrearParsed = Number(input.arrearPaid);
+    const arrearPaid = Number.isFinite(arrearParsed) && arrearParsed >= 0 ? Math.round(arrearParsed) : 0;
+
     const feeExcess =
       status === PAYMENT_STATUS.PAID_REVISED ? Math.max(0, actualPaid - master.original) : 0;
-    const totalRefundable = feeExcess + finePaid;
+    const totalRefundable = feeExcess + finePaid + arrearPaid;
     grossRefundable += totalRefundable;
 
     return {
@@ -138,22 +145,35 @@ export function calculateRefundSummary(branchGroup, semesterInputs = []) {
       actualPaid,
       feeExcess,
       finePaid,
+      arrearPaid,
       totalRefundable,
     };
   });
 
   const seventhRow = breakdown.find((b) => b.sem === 7);
+  const eighthRow = breakdown.find((b) => b.sem === 8);
   const seventhSemStatus = seventhRow ? seventhRow.status : PAYMENT_STATUS.NOT_PAID;
-  const orig7th = group.fees[7].original;
+  const eighthSemStatus = eighthRow ? eighthRow.status : PAYMENT_STATUS.NOT_PAID;
+
+  // Adjust against the earliest unpaid upcoming semester (7th first, else 8th)
+  let adjustedSem = null;
+  let adjustedSemOriginalFee = 0;
+  if (seventhSemStatus === PAYMENT_STATUS.NOT_PAID) {
+    adjustedSem = 7;
+    adjustedSemOriginalFee = group.fees[7].original;
+  } else if (eighthSemStatus === PAYMENT_STATUS.NOT_PAID) {
+    adjustedSem = 8;
+    adjustedSemOriginalFee = group.fees[8].original;
+  }
 
   let adjustedForSeventhSem = 0;
   let remainingSeventhSemPayable = 0;
   let netCashRefundDue = grossRefundable;
 
-  if (seventhSemStatus === PAYMENT_STATUS.NOT_PAID) {
-    adjustedForSeventhSem = Math.min(grossRefundable, orig7th);
-    remainingSeventhSemPayable = Math.max(0, orig7th - grossRefundable);
-    netCashRefundDue = Math.max(0, grossRefundable - orig7th);
+  if (adjustedSem !== null) {
+    adjustedForSeventhSem = Math.min(grossRefundable, adjustedSemOriginalFee);
+    remainingSeventhSemPayable = Math.max(0, adjustedSemOriginalFee - grossRefundable);
+    netCashRefundDue = Math.max(0, grossRefundable - adjustedSemOriginalFee);
   }
 
   return {
@@ -162,7 +182,9 @@ export function calculateRefundSummary(branchGroup, semesterInputs = []) {
     breakdown,
     grossRefundable,
     seventhSemStatus,
-    originalSeventhSemFee: orig7th,
+    eighthSemStatus,
+    adjustedSem,
+    originalSeventhSemFee: group.fees[7].original,
     adjustedForSeventhSem,
     remainingSeventhSemPayable,
     netCashRefundDue,

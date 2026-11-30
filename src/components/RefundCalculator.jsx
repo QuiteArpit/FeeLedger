@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Printer,
   Send,
@@ -37,12 +37,13 @@ export function RefundCalculator({ petitioner, existingClaim, onClaimSaved }) {
 
   const [branchGroup, setBranchGroup] = useState(detectedGroup);
   const [inputs, setInputs] = useState(() => {
-    if (existingClaim?.breakdown?.length === 6) {
+    if (existingClaim?.breakdown?.length >= 6) {
       return existingClaim.breakdown.map((b) => ({
         sem: b.sem,
         status: b.status,
         actualPaid: b.actualPaid,
         finePaid: b.finePaid,
+        arrearPaid: b.arrearPaid || 0,
       }));
     }
     return buildDefaultSemesterInputs(detectedGroup);
@@ -72,12 +73,25 @@ export function RefundCalculator({ petitioner, existingClaim, onClaimSaved }) {
   }));
 
   const [submitting, setSubmitting] = useState(false);
+  const [showSubmitModal, setShowSubmitModal] = useState(false);
   const [submitError, setSubmitError] = useState('');
+
+  const ledgerRef = useRef(null);
+  const prevAllParsedRef = useRef(false);
 
   const allRequiredParsed = useMemo(
     () => REQUIRED_SEMS.every((s) => Boolean(verifiedSems[s])),
     [verifiedSems]
   );
+
+  useEffect(() => {
+    if (allRequiredParsed && !prevAllParsedRef.current && !isLocked) {
+      setTimeout(() => {
+        ledgerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }, 100);
+    }
+    prevAllParsedRef.current = allRequiredParsed;
+  }, [allRequiredParsed, isLocked]);
 
   const summary = useMemo(
     () => calculateRefundSummary(branchGroup, inputs),
@@ -149,6 +163,7 @@ export function RefundCalculator({ petitioner, existingClaim, onClaimSaved }) {
                   status: alloc.status,
                   actualPaid: alloc.academicPaid,
                   finePaid: alloc.finePaid,
+                  arrearPaid: alloc.arrearPaid || 0,
                 }
               : row;
           })
@@ -161,6 +176,7 @@ export function RefundCalculator({ petitioner, existingClaim, onClaimSaved }) {
               hostelExcluded: parsed.hostelExcluded,
               academicPaid: alloc.academicPaid,
               finePaid: alloc.finePaid,
+              arrearPaid: alloc.arrearPaid || 0,
               fromCombined: parsed.isCombined ? `${parsed.startSem} to ${parsed.endSem}` : null,
             };
           }
@@ -176,8 +192,8 @@ export function RefundCalculator({ petitioner, existingClaim, onClaimSaved }) {
             : `${semDesc} Academic`,
         ];
         if (parsed.finePaid > 0) parts.push(`${inr(parsed.finePaid)} Fine`);
+        if (parsed.arrearPaid > 0) parts.push(`${inr(parsed.arrearPaid)} Arrear`);
         if (parsed.hostelExcluded > 0) parts.push(`${inr(parsed.hostelExcluded)} Hostel excluded`);
-        if (parsed.endSem > 7) parts.push('8th Sem excluded');
         newLogs.push({ ok: true, file: file.name, msg: parts.join(' · ') });
       } catch (err) {
         newLogs.push({ ok: false, file: file.name, msg: err.message });
@@ -189,7 +205,7 @@ export function RefundCalculator({ petitioner, existingClaim, onClaimSaved }) {
     e.target.value = '';
   };
 
-  const handleSubmit = async (e) => {
+  const handleSubmit = (e) => {
     e.preventDefault();
     setSubmitError('');
 
@@ -213,8 +229,17 @@ export function RefundCalculator({ petitioner, existingClaim, onClaimSaved }) {
       return;
     }
 
+    setShowSubmitModal(true);
+  };
+
+  const executeSubmit = async () => {
+    setShowSubmitModal(false);
     setSubmitting(true);
+    setSubmitError('');
     try {
+      const acct = bank.accountNumber.replace(/\s+/g, '');
+      const confirmAcct = bank.confirmAccountNumber.replace(/\s+/g, '');
+      const ifsc = bank.ifsc.trim().toUpperCase();
       const token = await auth.currentUser?.getIdToken();
       if (!token) throw new Error('Session expired. Please sign in again.');
 
@@ -302,41 +327,47 @@ export function RefundCalculator({ petitioner, existingClaim, onClaimSaved }) {
             <span className="font-semibold text-slate-900 dark:text-white">{colRoll} · {dept}</span>
           </div>
           <div>
-            <label className="block text-[11px] uppercase tracking-wider text-slate-500 mb-1">
+            <span className="block text-[11px] uppercase tracking-wider text-slate-500">
               Fee Stream Group
-            </label>
-            <select
-              disabled={isLocked}
-              value={branchGroup}
-              onChange={(e) => handleGroupChange(e.target.value)}
-              className="no-print w-full px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-[#07080d] border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-900 dark:text-white disabled:opacity-60"
-            >
-              {Object.values(STREAM_GROUPS).map((g) => (
-                <option key={g.id} value={g.id}>
-                  {g.label}
-                </option>
-              ))}
-            </select>
-            <span className="hidden print-only font-semibold">{STREAM_GROUPS[branchGroup].label}</span>
+            </span>
+            <span className="font-semibold text-slate-900 dark:text-white text-xs sm:text-sm">
+              {STREAM_GROUPS[branchGroup].label}
+            </span>
           </div>
         </div>
       </div>
 
-      {/* Step 1: Receipt Upload Gate (Only shown before submission) */}
+      {/* Receipt Upload Section (Compact once 2nd-6th Sem are verified) */}
       {!isLocked && (
-        <div className="no-print bg-white dark:bg-navy-900/70 border border-dashed border-saffron-500/60 rounded-2xl p-5 space-y-4">
+        <div
+          className={`no-print bg-white dark:bg-navy-900/70 rounded-2xl transition-all ${
+            allRequiredParsed
+              ? 'border border-emerald-500/40 p-3.5 sm:px-5'
+              : 'border border-dashed border-saffron-500/60 p-5 space-y-4'
+          }`}
+        >
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
               <h3 className="font-bold text-sm sm:text-base text-slate-900 dark:text-white flex items-center gap-2">
-                <Upload className="w-4 h-4 text-saffron-500" />
-                Step 1: Upload BCREC Fee Receipts (2nd – 6th Sem Required, 7th Sem Optional)
+                {allRequiredParsed ? (
+                  <FileCheck2 className="w-4 h-4 text-emerald-500 shrink-0" />
+                ) : (
+                  <Upload className="w-4 h-4 text-saffron-500 shrink-0" />
+                )}
+                {allRequiredParsed
+                  ? 'All Required Receipts Verified (2nd–6th Sem)'
+                  : 'Upload BCREC Fee Receipts (2nd – 6th Sem Required, 7th & 8th Sem If Paid)'}
               </h3>
-              <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                Upload the official Money Receipt PDFs downloaded from the college portal. Hostel charges are automatically excluded and late fines are separated.
-              </p>
+              {!allRequiredParsed && (
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                  Upload only the original parsable Money Receipt PDFs downloaded from the college portal. Hostel charges are automatically excluded and late fines/arrears are separated.
+                </p>
+              )}
             </div>
             <label
-              className={`inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-white text-xs font-semibold shrink-0 transition-colors ${
+              className={`inline-flex items-center justify-center gap-2 rounded-xl text-white text-xs font-semibold shrink-0 transition-colors ${
+                allRequiredParsed ? 'px-3.5 py-2' : 'px-4 py-2.5'
+              } ${
                 parsingReceipts
                   ? 'bg-slate-500 cursor-not-allowed opacity-75'
                   : 'bg-saffron-500 hover:bg-saffron-600 cursor-pointer shadow-lg shadow-saffron-500/20'
@@ -347,7 +378,11 @@ export function RefundCalculator({ petitioner, existingClaim, onClaimSaved }) {
               ) : (
                 <Upload className="w-4 h-4" />
               )}
-              {parsingReceipts ? 'Parsing Receipts... Please Wait' : 'Select PDF Receipts'}
+              {parsingReceipts
+                ? 'Parsing Receipts...'
+                : allRequiredParsed
+                ? 'Add 7th/8th or Replace PDF'
+                : 'Select PDF Receipts'}
               <input
                 type="file"
                 accept="application/pdf"
@@ -360,39 +395,41 @@ export function RefundCalculator({ petitioner, existingClaim, onClaimSaved }) {
           </div>
 
           {parsingReceipts && (
-            <div className="p-3 rounded-xl bg-saffron-500/10 border border-saffron-500/30 text-saffron-600 dark:text-saffron-300 text-xs font-medium flex items-center gap-2">
+            <div className="mt-3 p-3 rounded-xl bg-saffron-500/10 border border-saffron-500/30 text-saffron-600 dark:text-saffron-300 text-xs font-medium flex items-center gap-2">
               <Loader2 className="w-4 h-4 animate-spin shrink-0" />
               Reading and verifying your PDF receipts. Please do not close or re-upload until parsing finishes.
             </div>
           )}
 
-          {/* Required Semester Checklist */}
-          <div className="flex flex-wrap gap-2">
-            {[2, 3, 4, 5, 6, 7].map((sem) => {
-              const done = Boolean(verifiedSems[sem]);
-              const isOptional = sem === 7;
-              return (
-                <span
-                  key={sem}
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold border ${
-                    done
-                      ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-700 dark:text-emerald-300'
-                      : isOptional
-                      ? 'bg-slate-100 dark:bg-slate-800/60 border-slate-300 dark:border-slate-700 text-slate-500 dark:text-slate-400'
-                      : 'bg-amber-500/10 border-amber-500/30 text-amber-700 dark:text-amber-300'
-                  }`}
-                >
-                  {done && <FileCheck2 className="w-3.5 h-3.5" />}
-                  {sem}
-                  {sem === 2 ? 'nd' : sem === 3 ? 'rd' : 'th'} Sem{' '}
-                  {done ? 'Verified' : isOptional ? '(Optional)' : '(Required)'}
-                </span>
-              );
-            })}
-          </div>
+          {/* Required Semester Checklist (hidden once compact, unless parsing/errors) */}
+          {!allRequiredParsed && (
+            <div className="flex flex-wrap gap-2">
+              {[2, 3, 4, 5, 6, 7, 8].map((sem) => {
+                const done = Boolean(verifiedSems[sem]);
+                const isOptional = sem >= 7;
+                return (
+                  <span
+                    key={sem}
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold border ${
+                      done
+                        ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-700 dark:text-emerald-300'
+                        : isOptional
+                        ? 'bg-slate-100 dark:bg-slate-800/60 border-slate-300 dark:border-slate-700 text-slate-500 dark:text-slate-400'
+                        : 'bg-amber-500/10 border-amber-500/30 text-amber-700 dark:text-amber-300'
+                    }`}
+                  >
+                    {done && <FileCheck2 className="w-3.5 h-3.5" />}
+                    {sem}
+                    {sem === 2 ? 'nd' : sem === 3 ? 'rd' : 'th'} Sem{' '}
+                    {done ? 'Verified' : isOptional ? '(If Paid)' : '(Required)'}
+                  </span>
+                );
+              })}
+            </div>
+          )}
 
-          {receiptLogs.length > 0 && (
-            <div className="space-y-1.5 pt-1">
+          {receiptLogs.length > 0 && (!allRequiredParsed || receiptLogs.some((l) => !l.ok)) && (
+            <div className="space-y-1.5 pt-2">
               {receiptLogs.map((log, i) => (
                 <div
                   key={i}
@@ -420,11 +457,14 @@ export function RefundCalculator({ petitioner, existingClaim, onClaimSaved }) {
       {(isLocked || allRequiredParsed) && (
         <form onSubmit={handleSubmit} className="space-y-6">
           {/* Semester-Wise Ledger Table */}
-          <div className="bg-white dark:bg-navy-900/70 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden print-card">
+          <div
+            ref={ledgerRef}
+            className="scroll-mt-20 bg-white dark:bg-navy-900/70 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden print-card"
+          >
             <div className="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h3 className="font-bold text-slate-900 dark:text-white text-sm sm:text-base">
-                  Academic Fee Ledger (2nd – 7th Semester, Without Hostel)
+                  Academic Fee Ledger (2nd – 8th Semester, Without Hostel)
                 </h3>
                 <p className="text-xs text-slate-500 dark:text-slate-400">
                   {isLocked
@@ -455,7 +495,8 @@ export function RefundCalculator({ petitioner, existingClaim, onClaimSaved }) {
                     <th className="px-4 py-3">Payment Status</th>
                     <th className="px-4 py-3">Actual Paid (₹)</th>
                     <th className="px-4 py-3">Late Fine (₹)</th>
-                    <th className="px-4 py-3 text-right">Refundable</th>
+                    <th className="px-4 py-3">Arrear Paid (₹)</th>
+                    <th className="px-4 py-3 text-right">Excess Amount</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
@@ -513,6 +554,16 @@ export function RefundCalculator({ petitioner, existingClaim, onClaimSaved }) {
                             className="w-24 px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-[#07080d] border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-900 dark:text-white disabled:opacity-65 disabled:cursor-not-allowed"
                           />
                         </td>
+                        <td className="px-4 py-3">
+                          <input
+                            type="number"
+                            min="0"
+                            disabled={rowDisabled}
+                            value={row.arrearPaid}
+                            onChange={(e) => updateRow(row.sem, { arrearPaid: e.target.value })}
+                            className="w-24 px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-[#07080d] border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-900 dark:text-white disabled:opacity-65 disabled:cursor-not-allowed"
+                          />
+                        </td>
                         <td className="px-4 py-3 text-right font-bold text-saffron-600 dark:text-saffron-400">
                           {inr(row.totalRefundable)}
                         </td>
@@ -542,31 +593,51 @@ export function RefundCalculator({ petitioner, existingClaim, onClaimSaved }) {
           </div>
 
           {/* Live Settlement Summary Banner */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-            <div className="bg-white dark:bg-navy-900/80 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 print-card">
-              <div className="text-xs text-slate-500 dark:text-slate-400">Gross Excess + Fines (2nd–7th)</div>
-              <div className="text-2xl font-extrabold text-slate-900 dark:text-white mt-1">
+          <div className="space-y-4">
+            {/* Primary Focus: Full-width Orange Total Excess Card */}
+            <div className="bg-gradient-to-br from-saffron-500 to-saffron-600 text-white rounded-2xl p-5 shadow-lg shadow-saffron-500/20 print-card">
+              <div className="text-xs text-saffron-100 font-semibold uppercase tracking-wider">
+                Total Excess Amount (2nd–8th Sem)
+              </div>
+              <div className="text-3xl font-extrabold mt-1">
                 {inr(summary.grossRefundable)}
               </div>
-            </div>
-
-            <div className="bg-white dark:bg-navy-900/80 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 print-card">
-              <div className="text-xs text-slate-500 dark:text-slate-400">7th Sem Fee Adjustment</div>
-              <div className="text-2xl font-extrabold text-navy-500 dark:text-blue-400 mt-1">
-                {summary.seventhSemStatus === PAYMENT_STATUS.NOT_PAID
-                  ? inr(summary.adjustedForSeventhSem)
-                  : '₹0 (Already Paid)'}
+              <div className="text-xs text-saffron-100/90 mt-1">
+                Includes fines &amp; arrears; to be adjusted against next unpaid sem with remainder refunded.
               </div>
-              {summary.remainingSeventhSemPayable > 0 && (
-                <div className="text-xs text-amber-500 mt-1 font-medium">
-                  Remaining 7th Sem Payable: {inr(summary.remainingSeventhSemPayable)}
-                </div>
-              )}
             </div>
 
-            <div className="bg-gradient-to-br from-saffron-500 to-saffron-600 text-white rounded-2xl p-4 shadow-lg shadow-saffron-500/20 print-card">
-              <div className="text-xs text-saffron-100 font-medium">Net Cash Refund Due from College</div>
-              <div className="text-2xl font-extrabold mt-1">{inr(summary.netCashRefundDue)}</div>
+            {/* Two Breakdown Cards Below: Next Sem Adjustment & Net Remainder */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="bg-white dark:bg-navy-900/80 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 print-card">
+                <div className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                  {summary.adjustedSem
+                    ? `${summary.adjustedSem}th Sem Fee Adjustment`
+                    : 'Next Sem Adjustment'}
+                </div>
+                <div className="text-2xl font-extrabold text-navy-500 dark:text-blue-400 mt-1">
+                  {summary.adjustedSem
+                    ? inr(summary.adjustedForSeventhSem)
+                    : '₹0 (All Sems Paid)'}
+                </div>
+                {summary.remainingSeventhSemPayable > 0 && (
+                  <div className="text-xs text-amber-500 mt-1 font-medium">
+                    Remaining {summary.adjustedSem}th Sem Payable: {inr(summary.remainingSeventhSemPayable)}
+                  </div>
+                )}
+              </div>
+
+              <div className="bg-white dark:bg-navy-900/80 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 print-card">
+                <div className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                  Net Remainder Amount Eligible for Refund/Further Adjustment
+                </div>
+                <div className="text-2xl font-extrabold text-slate-900 dark:text-white mt-1">
+                  {inr(summary.netCashRefundDue)}
+                </div>
+                <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
+                  Excess remaining after adjustment (or full amount if all paid).
+                </div>
+              </div>
             </div>
           </div>
 
@@ -717,6 +788,58 @@ export function RefundCalculator({ petitioner, existingClaim, onClaimSaved }) {
             </div>
           )}
         </form>
+      )}
+
+      {/* Submit Confirmation Modal */}
+      {showSubmitModal && (
+        <div className="no-print fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="max-w-md w-full bg-white dark:bg-navy-900 border border-slate-200 dark:border-slate-700 rounded-2xl p-6 shadow-2xl space-y-4">
+            <div className="flex items-center gap-2.5 text-saffron-500">
+              <ShieldAlert className="w-5 h-5" />
+              <h3 className="font-bold text-base text-slate-900 dark:text-white">
+                Confirm Final Submission
+              </h3>
+            </div>
+
+            <div className="rounded-xl bg-slate-50 dark:bg-[#07080d] border border-slate-200 dark:border-slate-800 p-3.5 space-y-1.5 text-xs">
+              <div className="flex justify-between">
+                <span className="text-slate-500">Total Excess Amount:</span>
+                <span className="font-bold text-saffron-500">{inr(summary.grossRefundable)}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-500">Net Remainder Eligible:</span>
+                <span className="font-bold text-slate-900 dark:text-white">{inr(summary.netCashRefundDue)}</span>
+              </div>
+              <div className="flex justify-between pt-1 border-t border-slate-200 dark:border-slate-800">
+                <span className="text-slate-500">Bank Account:</span>
+                <span className="font-semibold text-slate-900 dark:text-white">
+                  {bank.accountNumber.replace(/\s+/g, '')} ({bank.ifsc.trim().toUpperCase()})
+                </span>
+              </div>
+            </div>
+
+            <p className="text-xs text-slate-600 dark:text-slate-300">
+              Once submitted, your claim and bank details will be <strong>permanently locked</strong> to your account and cannot be edited without contacting the Core 0 Legal Team to reset your record.
+            </p>
+
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setShowSubmitModal(false)}
+                className="px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-semibold"
+              >
+                Go Back &amp; Review
+              </button>
+              <button
+                type="button"
+                onClick={executeSubmit}
+                className="px-4 py-2 rounded-xl bg-saffron-500 hover:bg-saffron-600 text-white text-xs font-semibold"
+              >
+                Yes, Finalize &amp; Submit
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {/* Edit Confirmation Modal */}

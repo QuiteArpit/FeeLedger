@@ -37,7 +37,7 @@ describe('calculateRefundSummary', () => {
     expect(res.netCashRefundDue).toBe(71525);
   });
 
-  it('computes Group B with all 6 semesters Paid Revised and late fines', () => {
+  it('computes Group B with Sems 2-7 Paid Revised and 8th Sem Not Paid (adjusts against 8th Sem)', () => {
     const inputs = [
       { sem: 2, status: PAYMENT_STATUS.PAID_REVISED, actualPaid: 65700, finePaid: 500 },
       { sem: 3, status: PAYMENT_STATUS.PAID_REVISED, actualPaid: 65700, finePaid: 0 },
@@ -45,14 +45,35 @@ describe('calculateRefundSummary', () => {
       { sem: 5, status: PAYMENT_STATUS.PAID_REVISED, actualPaid: 67700, finePaid: 1000 },
       { sem: 6, status: PAYMENT_STATUS.PAID_REVISED, actualPaid: 65700, finePaid: 0 },
       { sem: 7, status: PAYMENT_STATUS.PAID_REVISED, actualPaid: 65700, finePaid: 0 },
+      { sem: 8, status: PAYMENT_STATUS.NOT_PAID, finePaid: 0 },
     ];
     const res = calculateRefundSummary('GROUP_B', inputs);
 
-    // Excess: 23250 + 22250 + 22250 + 21250 + 21250 + 20250 = 130500; fines = 1500
+    // Excess: 23250 + 22250 + 22250 + 21250 + 21250 + 20250 = 130500; fines = 1500 -> 132000
     expect(res.grossRefundable).toBe(132000);
-    expect(res.adjustedForSeventhSem).toBe(0);
+    expect(res.adjustedSem).toBe(8);
+    expect(res.adjustedForSeventhSem).toBe(45450);
     expect(res.remainingSeventhSemPayable).toBe(0);
-    expect(res.netCashRefundDue).toBe(132000);
+    expect(res.netCashRefundDue).toBe(132000 - 45450);
+  });
+
+  it('refunds full excess when Sems 2-8 are all Paid Revised', () => {
+    const inputs = [
+      { sem: 2, status: PAYMENT_STATUS.PAID_REVISED, actualPaid: 65700, finePaid: 0 },
+      { sem: 3, status: PAYMENT_STATUS.PAID_REVISED, actualPaid: 65700, finePaid: 0 },
+      { sem: 4, status: PAYMENT_STATUS.PAID_REVISED, actualPaid: 65700, finePaid: 0 },
+      { sem: 5, status: PAYMENT_STATUS.PAID_REVISED, actualPaid: 67700, finePaid: 0 },
+      { sem: 6, status: PAYMENT_STATUS.PAID_REVISED, actualPaid: 65700, finePaid: 0 },
+      { sem: 7, status: PAYMENT_STATUS.PAID_REVISED, actualPaid: 65700, finePaid: 0 },
+      { sem: 8, status: PAYMENT_STATUS.PAID_REVISED, actualPaid: 65700, finePaid: 0 },
+    ];
+    const res = calculateRefundSummary('GROUP_B', inputs);
+
+    // 130500 + 20250 = 150750
+    expect(res.grossRefundable).toBe(150750);
+    expect(res.adjustedSem).toBeNull();
+    expect(res.adjustedForSeventhSem).toBe(0);
+    expect(res.netCashRefundDue).toBe(150750);
   });
 
   it('handles 7th Sem Not Paid when gross refundable is less than 7th sem original fee', () => {

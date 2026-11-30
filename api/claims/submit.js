@@ -1,4 +1,4 @@
-import { calculateRefundSummary } from '../../src/constants/feeTables.js';
+import { calculateRefundSummary, mapDeptToStreamGroup } from '../../src/constants/feeTables.js';
 import { evaluatePetitionerEligibility } from '../../src/services/vakalatnamaService.js';
 import {
   getAdminServices,
@@ -57,7 +57,6 @@ export default async function handler(req, res) {
     }
 
     const {
-      branchGroup,
       semesterInputs,
       bankDetails: rawBank,
       wasEdited = false,
@@ -69,6 +68,9 @@ export default async function handler(req, res) {
       return res.status(400).json({ error: 'Please provide a reason for editing the parsed amounts.' });
     }
 
+    const branchGroup = mapDeptToStreamGroup(
+      userRecord.department || userRecord.dept || userRecord.branch
+    );
     const bankDetails = validateBankDetails(rawBank);
     const summary = calculateRefundSummary(branchGroup, semesterInputs);
 

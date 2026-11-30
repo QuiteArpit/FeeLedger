@@ -32,6 +32,11 @@ export function groupPdfItemsIntoLines(items = []) {
  * Extracts all text lines from a browser File/Blob PDF using pdfjs-dist.
  */
 export async function extractLinesFromPdfFile(file) {
+  const isPdf = file?.type === 'application/pdf' || /\.pdf$/i.test(file?.name || '');
+  if (!isPdf) {
+    throw new Error('Only downloaded PDF (.pdf) receipts are allowed.');
+  }
+
   const pdfjsLib = await import('pdfjs-dist');
   pdfjsLib.GlobalWorkerOptions.workerSrc = new URL(
     'pdfjs-dist/build/pdf.worker.min.mjs',
@@ -46,6 +51,12 @@ export async function extractLinesFromPdfFile(file) {
     const page = await pdf.getPage(p);
     const content = await page.getTextContent();
     allLines.push(...groupPdfItemsIntoLines(content.items));
+  }
+
+  if (allLines.length === 0) {
+    throw new Error(
+      'This PDF has no selectable text (scanned/image PDFs are not allowed). Please upload the original PDF downloaded from the BCREC portal.'
+    );
   }
   return allLines;
 }
@@ -62,16 +73,16 @@ function getMasterForSem(branchGroup, sem) {
  * Splits a combined academic total across startSem..endSem using master fee tables,
  * then returns only the in-scope (2nd-7th) semester allocations.
  */
-function allocateAcrossSemesters(startSem, endSem, academicPaid, finePaid, branchGroup) {
+function allocateAcrossSemesters(startSem, endSem, academicPaid, finePaid, arrearPaid, branchGroup) {
   const allSems = [];
   for (let s = startSem; s <= endSem; s++) allSems.push(s);
 
-  const inScopeSems = allSems.filter((s) => s >= 2 && s <= 7);
+  const inScopeSems = allSems.filter((s) => s >= 2 && s <= 8);
   if (inScopeSems.length === 0) {
     throw new Error(
       startSem === endSem
-        ? `Semester ${startSem} is outside the 2nd–7th Semester refund scope.`
-        : `Semesters ${startSem} to ${endSem} are outside the 2nd–7th Semester refund scope.`
+        ? `Semester ${startSem} is outside the 2nd–8th Semester refund scope.`
+        : `Semesters ${startSem} to ${endSem} are outside the 2nd–8th Semester refund scope.`
     );
   }
 
@@ -107,6 +118,7 @@ function allocateAcrossSemesters(startSem, endSem, academicPaid, finePaid, branc
       status,
       academicPaid: paid,
       finePaid: idx === 0 ? finePaid : 0,
+      arrearPaid: idx === 0 ? arrearPaid : 0,
     };
   });
 }
@@ -145,6 +157,7 @@ export function parseBcrecReceipt(input, branchGroup = 'GROUP_A') {
   let academicPaid = 0;
   let hostelExcluded = 0;
   let finePaid = 0;
+  let arrearPaid = 0;
   let receiptTotal = 0;
   const items = [];
 
@@ -176,23 +189,28 @@ export function parseBcrecReceipt(input, branchGroup = 'GROUP_A') {
     } else if (label.includes('FINE')) {
       finePaid += amount;
       items.push({ label, amount, category: 'FINE' });
+    } else if (label.includes('ARREAR')) {
+      arrearPaid += amount;
+      items.push({ label, amount, category: 'ARREAR' });
     } else {
       academicPaid += amount;
       items.push({ label, amount, category: 'ACADEMIC' });
     }
   }
 
-  if (academicPaid === 0 && finePaid === 0 && hostelExcluded === 0) {
+  if (academicPaid === 0 && finePaid === 0 && arrearPaid === 0 && hostelExcluded === 0) {
     throw new Error('Could not find fee particulars on this receipt.');
   }
 
   const roundedAcademic = Math.round(academicPaid);
   const roundedFine = Math.round(finePaid);
+  const roundedArrear = Math.round(arrearPaid);
   const allocations = allocateAcrossSemesters(
     startSem,
     endSem,
     roundedAcademic,
     roundedFine,
+    roundedArrear,
     branchGroup
   );
 
@@ -206,9 +224,10 @@ export function parseBcrecReceipt(input, branchGroup = 'GROUP_A') {
     sem: allocations[0].sem,
     academicPaid: allocations[0].academicPaid,
     finePaid: roundedFine,
+    arrearPaid: roundedArrear,
     totalAcademicOnReceipt: roundedAcademic,
     hostelExcluded: Math.round(hostelExcluded),
-    receiptTotal: Math.round(receiptTotal || academicPaid + hostelExcluded + finePaid),
+    receiptTotal: Math.round(receiptTotal || academicPaid + arrearPaid + hostelExcluded + finePaid),
     status: allocations[0].status,
     allocations,
     items,
