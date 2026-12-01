@@ -131,7 +131,7 @@ export function AdminLedger() {
       c.universityRoll || '',
       c.collegeRoll || '',
       q(c.department),
-      c.branchGroup || '',
+      `${c.branchGroup || ''}${c.isTfw ? ' (TFW)' : ''}`,
       c.grossRefundable || 0,
       c.adjustedForSeventhSem || 0,
       c.netCashRefundDue || 0,
@@ -298,7 +298,14 @@ export function AdminLedger() {
                     <div>Uni: {c.universityRoll || '-'}</div>
                     <div className="text-slate-500">Col: {c.collegeRoll || '-'}</div>
                   </td>
-                  <td className="px-4 py-3 text-xs">{c.department || c.branchGroup}</td>
+                  <td className="px-4 py-3 text-xs">
+                    {c.department || c.branchGroup}
+                    {c.isTfw && (
+                      <span className="ml-1.5 inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-bold bg-indigo-500/15 text-indigo-600 dark:text-indigo-300">
+                        TFW
+                      </span>
+                    )}
+                  </td>
                   <td className="tabular-nums px-4 py-3 font-bold text-saffron-500">{inr(c.grossRefundable)}</td>
                   <td className="tabular-nums px-4 py-3">{inr(c.adjustedForSeventhSem)}</td>
                   <td className="tabular-nums px-4 py-3 font-semibold text-slate-900 dark:text-white">{inr(c.netCashRefundDue)}</td>

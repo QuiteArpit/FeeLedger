@@ -1,4 +1,9 @@
-import { calculateRefundSummary, computeEditDiff, mapDeptToStreamGroup } from '../../src/constants/feeTables.js';
+import {
+  calculateRefundSummary,
+  computeEditDiff,
+  isTfwPetitioner,
+  mapDeptToStreamGroup,
+} from '../../src/constants/feeTables.js';
 import { evaluatePetitionerEligibility } from '../../src/constants/eligibility.js';
 import {
   getAdminServices,
@@ -87,10 +92,11 @@ export default async function handler(req, res) {
       verifiedReceipts: rawReceipts = {},
     } = req.body || {};
 
+    const isTfw = isTfwPetitioner(userRecord);
     const verifiedReceipts = sanitizeVerifiedReceipts(rawReceipts);
     const branchGroup = mapDeptToStreamGroup(rawDept);
     const bankDetails = validateBankDetails(rawBank);
-    const summary = calculateRefundSummary(branchGroup, semesterInputs);
+    const summary = calculateRefundSummary(branchGroup, semesterInputs, { isTfw });
     const editDiff = computeEditDiff(summary.breakdown, verifiedReceipts);
     const exceedsMasterRevised = summary.breakdown.some((r) => r.actualPaid > r.revisedFee);
     const actuallyEdited = editDiff.list.length > 0 || exceedsMasterRevised || Boolean(wasEdited);

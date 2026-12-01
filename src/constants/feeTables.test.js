@@ -4,6 +4,8 @@ import {
   buildDefaultSemesterInputs,
   calculateRefundSummary,
   computeEditDiff,
+  formatDepartmentAbbrev,
+  isTfwPetitioner,
   mapDeptToStreamGroup,
 } from './feeTables.js';
 
@@ -107,5 +109,55 @@ describe('calculateRefundSummary', () => {
     const diff2 = computeEditDiff(reverted, verified);
     expect(diff2.bySem[4]).toBeUndefined();
     expect(diff2.list).toEqual([]);
+  });
+
+  it('computes TFW Group A refund & 7th-sem adjustment using non-tuition original fees and development excess', () => {
+    const inputs = [
+      { sem: 2, status: PAYMENT_STATUS.PAID_REVISED, actualPaid: 11525, finePaid: 0 },
+      { sem: 3, status: PAYMENT_STATUS.PAID_ORIGINAL, actualPaid: 2450, finePaid: 0 },
+      { sem: 4, status: PAYMENT_STATUS.PAID_ORIGINAL, actualPaid: 2450, finePaid: 5000 },
+      { sem: 5, status: PAYMENT_STATUS.PAID_ORIGINAL, actualPaid: 4450, finePaid: 2000 },
+      { sem: 6, status: PAYMENT_STATUS.PAID_REVISED, actualPaid: 11525, finePaid: 0 },
+      { sem: 7, status: PAYMENT_STATUS.NOT_PAID, actualPaid: 0, finePaid: 0 },
+      { sem: 8, status: PAYMENT_STATUS.NOT_PAID, actualPaid: 0, finePaid: 0 },
+    ];
+    const res = calculateRefundSummary('GROUP_A', inputs, { isTfw: true });
+
+    expect(res.isTfw).toBe(true);
+    expect(res.grossRefundable).toBe(25150);
+    expect(res.originalSeventhSemFee).toBe(2450);
+    expect(res.adjustedForSeventhSem).toBe(2450);
+    expect(res.remainingSeventhSemPayable).toBe(0);
+    expect(res.netCashRefundDue).toBe(22700);
+  });
+
+  it('detects TFW Status from Firestore userRecord ("Yes"/"No")', () => {
+    expect(isTfwPetitioner({ 'TFW Status': 'Yes' })).toBe(true);
+    expect(isTfwPetitioner({ 'TFW Status': 'yes' })).toBe(true);
+    expect(isTfwPetitioner({ 'TFW Status': 'No' })).toBe(false);
+    expect(isTfwPetitioner({})).toBe(false);
+  });
+
+  it('abbreviates department names after B.Tech.', () => {
+    expect(formatDepartmentAbbrev('B.Tech Electronics & Communication Engineering')).toBe('B.Tech. ECE');
+    expect(formatDepartmentAbbrev('Computer Science and Engineering')).toBe('B.Tech. CSE');
+    expect(formatDepartmentAbbrev('CSE (DS)')).toBe('B.Tech. CSE(DS)');
+    expect(formatDepartmentAbbrev('Information Technology')).toBe('B.Tech. IT');
+    expect(formatDepartmentAbbrev('-')).toBe('-');
+  });
+
+  it('preserves edited actualPaid under PAID_ORIGINAL while defaulting to original when omitted', () => {
+    const res = calculateRefundSummary(
+      'GROUP_A',
+      [
+        { sem: 2, status: PAYMENT_STATUS.PAID_ORIGINAL, actualPaid: 3000, finePaid: 0 },
+        { sem: 3, status: PAYMENT_STATUS.PAID_ORIGINAL, finePaid: 0 },
+      ],
+      { isTfw: true }
+    );
+    expect(res.breakdown[0].actualPaid).toBe(3000);
+    expect(res.breakdown[0].feeExcess).toBe(550);
+    expect(res.breakdown[1].actualPaid).toBe(2450);
+    expect(res.breakdown[1].feeExcess).toBe(0);
   });
 });

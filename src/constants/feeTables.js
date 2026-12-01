@@ -50,6 +50,60 @@ export const STREAM_GROUPS = {
   },
 };
 
+export const TFW_FEES = {
+  GROUP_A: {
+    2: { original: 2450, revised: 11525 },
+    3: { original: 2450, revised: 11525 },
+    4: { original: 2450, revised: 11525 },
+    5: { original: 4450, revised: 13525 },
+    6: { original: 2450, revised: 11525 },
+    7: { original: 2450, revised: 11525 },
+    8: { original: 2450, revised: 11525 },
+  },
+  GROUP_B: {
+    2: { original: 2450, revised: 10700 },
+    3: { original: 2450, revised: 10700 },
+    4: { original: 2450, revised: 10700 },
+    5: { original: 4450, revised: 12700 },
+    6: { original: 2450, revised: 10700 },
+    7: { original: 2450, revised: 10700 },
+    8: { original: 2450, revised: 10700 },
+  },
+};
+
+/**
+ * Returns the semester fee table for a branch group (regular or TFW).
+ */
+export function getSemesterFees(branchGroup = 'GROUP_A', isTfw = false) {
+  const group = STREAM_GROUPS[branchGroup];
+  if (!group) throw new Error(`Invalid branch group: ${branchGroup}`);
+  return isTfw ? TFW_FEES[branchGroup] : group.fees;
+}
+
+/**
+ * Checks Firestore petitioner record for TFW eligibility ("TFW Status": "Yes"/"No").
+ */
+export function isTfwPetitioner(userRecord = {}) {
+  if (!userRecord || typeof userRecord !== 'object') return false;
+  let raw =
+    userRecord['TFW Status'] ??
+    userRecord.tfwStatus ??
+    userRecord.tfw_status ??
+    userRecord.isTfw ??
+    userRecord.tfw;
+  if (raw === undefined) {
+    for (const [k, v] of Object.entries(userRecord)) {
+      if (k.trim().toLowerCase().replace(/[\s_]+/g, '') === 'tfwstatus') {
+        raw = v;
+        break;
+      }
+    }
+  }
+  if (typeof raw === 'boolean') return raw;
+  const normalized = String(raw || '').trim().toLowerCase();
+  return normalized === 'yes' || normalized === 'true' || normalized === '1' || normalized === 'tfw';
+}
+
 /**
  * Mirrors vakalatnama.co.in window.normalizeDept() to map a student's
  * Firestore department/branch string into GROUP_A or GROUP_B.
@@ -79,10 +133,34 @@ export function mapDeptToStreamGroup(deptStr = '') {
 }
 
 /**
+ * Formats a Firestore department/branch string as "B.Tech. <ABBR>" (e.g. B.Tech. ECE, B.Tech. CSE(DS)).
+ */
+export function formatDepartmentAbbrev(deptStr = '') {
+  const raw = String(deptStr || '').trim();
+  if (!raw || raw === '-') return '-';
+
+  const words = raw.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+  const has = (w) => words.includes(w);
+
+  if (has('design') || has('csd')) return 'B.Tech. CSD';
+  if (has('aiml') || (has('ai') && has('ml')) || has('artificial') || has('machine')) return 'B.Tech. CSE(AIML)';
+  if (has('datascience') || (has('data') && has('science')) || has('ds')) return 'B.Tech. CSE(DS)';
+  if (has('ee') || has('electrical') || has('eee')) return 'B.Tech. EE';
+  if (has('mechanical') || has('mech') || has('me')) return 'B.Tech. ME';
+  if (has('civil') || has('ce')) return 'B.Tech. CE';
+  if (has('ece') || has('etc') || has('communication') || has('telecommunication')) return 'B.Tech. ECE';
+  if (has('electronics') && !has('electrical') && !has('computer')) return 'B.Tech. ECE';
+  if (has('information') || has('infotech') || has('it')) return 'B.Tech. IT';
+  if (has('computer') || has('cse') || has('cs') || has('software')) return 'B.Tech. CSE';
+
+  return raw;
+}
+
+/**
  * Preloads Semesters 2-6 as PAID_REVISED and Semester 7 as NOT_PAID.
  */
-export function buildDefaultSemesterInputs(branchGroup = 'GROUP_A') {
-  const table = STREAM_GROUPS[branchGroup]?.fees || STREAM_GROUPS.GROUP_A.fees;
+export function buildDefaultSemesterInputs(branchGroup = 'GROUP_A', { isTfw = false } = {}) {
+  const table = getSemesterFees(branchGroup, isTfw);
   return SEMESTERS.map(({ sem }) => {
     const status = sem >= 7 ? PAYMENT_STATUS.NOT_PAID : PAYMENT_STATUS.PAID_REVISED;
     const actualPaid = status === PAYMENT_STATUS.PAID_REVISED ? table[sem].revised : 0;
@@ -99,9 +177,10 @@ export function buildDefaultSemesterInputs(branchGroup = 'GROUP_A') {
 /**
  * Pure server- & client-shared refund and 7th-semester settlement calculator.
  */
-export function calculateRefundSummary(branchGroup, semesterInputs = []) {
+export function calculateRefundSummary(branchGroup, semesterInputs = [], { isTfw = false } = {}) {
   const group = STREAM_GROUPS[branchGroup];
   if (!group) throw new Error(`Invalid branch group: ${branchGroup}`);
+  const fees = getSemesterFees(branchGroup, isTfw);
 
   const inputBySem = new Map();
   for (const row of semesterInputs) {
@@ -110,7 +189,7 @@ export function calculateRefundSummary(branchGroup, semesterInputs = []) {
 
   let grossRefundable = 0;
   const breakdown = SEMESTERS.map(({ sem, label, session }) => {
-    const master = group.fees[sem];
+    const master = fees[sem];
     const input = inputBySem.get(sem) || {};
     const status = Object.values(PAYMENT_STATUS).includes(input.status)
       ? input.status
@@ -120,11 +199,21 @@ export function calculateRefundSummary(branchGroup, semesterInputs = []) {
     if (status === PAYMENT_STATUS.PAID_REVISED) {
       const parsed = Number(input.actualPaid);
       actualPaid =
-        Number.isFinite(parsed) && parsed >= 0
+        input.actualPaid !== undefined &&
+        input.actualPaid !== '' &&
+        Number.isFinite(parsed) &&
+        parsed >= 0
           ? Math.min(500000, Math.round(parsed))
           : master.revised;
     } else if (status === PAYMENT_STATUS.PAID_ORIGINAL) {
-      actualPaid = master.original;
+      const parsed = Number(input.actualPaid);
+      actualPaid =
+        input.actualPaid !== undefined &&
+        input.actualPaid !== '' &&
+        Number.isFinite(parsed) &&
+        parsed >= 0
+          ? Math.min(500000, Math.round(parsed))
+          : master.original;
     }
 
     const fineParsed = Number(input.finePaid);
@@ -140,7 +229,9 @@ export function calculateRefundSummary(branchGroup, semesterInputs = []) {
         : 0;
 
     const feeExcess =
-      status === PAYMENT_STATUS.PAID_REVISED ? Math.max(0, actualPaid - master.original) : 0;
+      status === PAYMENT_STATUS.PAID_REVISED || status === PAYMENT_STATUS.PAID_ORIGINAL
+        ? Math.max(0, actualPaid - master.original)
+        : 0;
     const totalRefundable = feeExcess + finePaid + arrearPaid;
     grossRefundable += totalRefundable;
 
@@ -169,10 +260,10 @@ export function calculateRefundSummary(branchGroup, semesterInputs = []) {
   let adjustedSemOriginalFee = 0;
   if (seventhSemStatus === PAYMENT_STATUS.NOT_PAID) {
     adjustedSem = 7;
-    adjustedSemOriginalFee = group.fees[7].original;
+    adjustedSemOriginalFee = fees[7].original;
   } else if (eighthSemStatus === PAYMENT_STATUS.NOT_PAID) {
     adjustedSem = 8;
-    adjustedSemOriginalFee = group.fees[8].original;
+    adjustedSemOriginalFee = fees[8].original;
   }
 
   let adjustedForSeventhSem = 0;
@@ -188,12 +279,13 @@ export function calculateRefundSummary(branchGroup, semesterInputs = []) {
   return {
     branchGroup: group.id,
     branchGroupLabel: group.label,
+    isTfw: Boolean(isTfw),
     breakdown,
     grossRefundable,
     seventhSemStatus,
     eighthSemStatus,
     adjustedSem,
-    originalSeventhSemFee: group.fees[7].original,
+    originalSeventhSemFee: fees[7].original,
     adjustedForSeventhSem,
     remainingSeventhSemPayable,
     netCashRefundDue,
