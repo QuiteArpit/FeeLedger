@@ -141,7 +141,7 @@ export function EligibilityBanner({ eligibility }) {
 
   return (
     <div
-      className={`rounded-xl border p-4 mb-5 print-card ${
+      className={`no-print rounded-xl border p-4 mb-5 ${
         eligibility.eligible
           ? 'bg-emerald-500/[0.06] border-emerald-500/30'
           : 'bg-red-500/[0.08] border-red-500/30'

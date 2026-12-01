@@ -1,8 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Download, RefreshCw, Search, Trash2 } from 'lucide-react';
+import { createPortal } from 'react-dom';
+import { Download, RefreshCw, Search, Trash2, X, Landmark } from 'lucide-react';
 import { auth } from '../firebase.js';
 
-const STATUS_OPTIONS = ['PENDING', 'ADJUSTED', 'REFUNDED', 'DISPUTED'];
 const inr = (n) => `₹${Number(n || 0).toLocaleString('en-IN')}`;
 
 async function apiFetch(url, options = {}) {
@@ -30,7 +30,8 @@ export function AdminLedger() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [queryText, setQueryText] = useState('');
-  const [statusFilter, setStatusFilter] = useState('ALL');
+  const [editFilter, setEditFilter] = useState('ALL');
+  const [selectedClaim, setSelectedClaim] = useState(null);
 
   const fetchClaims = async () => {
     setLoading(true);
@@ -48,21 +49,6 @@ export function AdminLedger() {
   useEffect(() => {
     fetchClaims();
   }, []);
-
-  const updateStatus = async (uid, adjustmentStatus) => {
-    try {
-      await apiFetch('/api/admin/claims', {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ uid, adjustmentStatus }),
-      });
-      setClaims((prev) =>
-        prev.map((c) => (c.uid === uid ? { ...c, adjustmentStatus } : c))
-      );
-    } catch (err) {
-      alert(err.message);
-    }
-  };
 
   const deleteClaim = async (uid, name) => {
     if (!window.confirm(`Reset & delete claim for ${name || uid}? They will be able to re-upload receipts and submit again.`)) {
@@ -83,7 +69,7 @@ export function AdminLedger() {
   const filtered = useMemo(() => {
     const q = queryText.trim().toLowerCase();
     return claims.filter((c) => {
-      if (statusFilter !== 'ALL' && c.adjustmentStatus !== statusFilter) return false;
+      if (editFilter === 'EDITED' && !c.wasEdited) return false;
       if (!q) return true;
       return (
         String(c.name || '').toLowerCase().includes(q) ||
@@ -92,7 +78,7 @@ export function AdminLedger() {
         String(c.department || '').toLowerCase().includes(q)
       );
     });
-  }, [claims, queryText, statusFilter]);
+  }, [claims, queryText, editFilter]);
 
   const totals = useMemo(() => {
     return filtered.reduce(
@@ -100,10 +86,10 @@ export function AdminLedger() {
         acc.gross += Number(c.grossRefundable || 0);
         acc.adjusted += Number(c.adjustedForSeventhSem || 0);
         acc.net += Number(c.netCashRefundDue || 0);
-        if (c.adjustmentStatus === 'ADJUSTED' || c.adjustmentStatus === 'REFUNDED') acc.settled += 1;
+        if (c.wasEdited) acc.edited += 1;
         return acc;
       },
-      { gross: 0, adjusted: 0, net: 0, settled: 0 }
+      { gross: 0, adjusted: 0, net: 0, edited: 0 }
     );
   }, [filtered]);
 
@@ -114,10 +100,9 @@ export function AdminLedger() {
       'College Roll',
       'Department',
       'Stream Group',
-      'Gross Refundable',
-      '7th Sem Adjusted',
-      'Net Cash Refund',
-      'Adjustment Status',
+      'Gross Excess',
+      'Next Sem Adjusted',
+      'Net Remainder / Balance',
       'Account Holder Name',
       'Account Number',
       'IFSC',
@@ -127,6 +112,7 @@ export function AdminLedger() {
       'Edited After Parse',
       'Edit Reason',
       'Edited Fields Diff',
+      'Submitted At',
     ];
     const q = (v) => {
       const str = String(v || '');
@@ -149,7 +135,6 @@ export function AdminLedger() {
       c.grossRefundable || 0,
       c.adjustedForSeventhSem || 0,
       c.netCashRefundDue || 0,
-      c.adjustmentStatus || 'PENDING',
       q(c.bankDetails?.accountName),
       q(c.bankDetails?.accountNumber),
       q(c.bankDetails?.ifsc),
@@ -159,6 +144,7 @@ export function AdminLedger() {
       c.wasEdited ? 'YES' : 'NO',
       q(c.editReason),
       q(formatDiff(c.editDiff)),
+      q(c.submittedAt),
     ]);
     const csv = [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
@@ -178,8 +164,8 @@ export function AdminLedger() {
           <div className="tabular-nums text-xl font-bold mt-1">{filtered.length}</div>
         </div>
         <div className="bg-white dark:bg-[#0c101a] border border-slate-200 dark:border-slate-800 rounded-xl p-4">
-          <div className="text-xs text-slate-500">Settled / Adjusted</div>
-          <div className="tabular-nums text-xl font-bold text-emerald-500 mt-1">{totals.settled}</div>
+          <div className="text-xs text-slate-500">Manually Edited</div>
+          <div className="tabular-nums text-xl font-bold text-amber-500 mt-1">{totals.edited}</div>
         </div>
         <div className="bg-white dark:bg-[#0c101a] border border-slate-200 dark:border-slate-800 rounded-xl p-4">
           <div className="text-xs text-slate-500">Total Next Sem Adj.</div>
@@ -204,14 +190,12 @@ export function AdminLedger() {
             />
           </div>
           <select
-            value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value)}
+            value={editFilter}
+            onChange={(e) => setEditFilter(e.target.value)}
             className="px-3 py-2 rounded-xl bg-white dark:bg-navy-900 border border-slate-300 dark:border-slate-700 text-sm"
           >
-            <option value="ALL">All Statuses</option>
-            {STATUS_OPTIONS.map((s) => (
-              <option key={s} value={s}>{s}</option>
-            ))}
+            <option value="ALL">All Claims</option>
+            <option value="EDITED">Edited Only</option>
           </select>
         </div>
 
@@ -247,10 +231,9 @@ export function AdminLedger() {
               <th className="px-4 py-3">Petitioner</th>
               <th className="px-4 py-3">Roll No.</th>
               <th className="px-4 py-3">Branch</th>
-              <th className="px-4 py-3">Gross</th>
+              <th className="px-4 py-3">Gross Excess</th>
               <th className="px-4 py-3">Next Sem Adj.</th>
-              <th className="px-4 py-3">Net Cash</th>
-              <th className="px-4 py-3">Adjustment Status</th>
+              <th className="px-4 py-3">Net Remainder / Balance</th>
               <th className="px-4 py-3 text-right">Reset</th>
             </tr>
           </thead>
@@ -258,21 +241,21 @@ export function AdminLedger() {
             {loading ? (
               Array.from({ length: 4 }).map((_, i) => (
                 <tr key={i} className="animate-pulse">
-                  <td colSpan={8} className="px-4 py-3.5">
+                  <td colSpan={7} className="px-4 py-3.5">
                     <div className="h-4 rounded bg-slate-200 dark:bg-slate-800 w-full" />
                   </td>
                 </tr>
               ))
             ) : filtered.length === 0 ? (
               <tr>
-                <td colSpan={8} className="px-4 py-10 text-center text-slate-500 text-sm">
+                <td colSpan={7} className="px-4 py-10 text-center text-slate-500 text-sm">
                   <p>No claims match the current filter.</p>
-                  {(queryText || statusFilter !== 'ALL') && (
+                  {(queryText || editFilter !== 'ALL') && (
                     <button
                       type="button"
                       onClick={() => {
                         setQueryText('');
-                        setStatusFilter('ALL');
+                        setEditFilter('ALL');
                       }}
                       className="mt-2 text-xs font-semibold text-saffron-500 hover:underline"
                     >
@@ -283,9 +266,15 @@ export function AdminLedger() {
               </tr>
             ) : (
               filtered.map((c) => (
-                <tr key={c.uid}>
+                <tr
+                  key={c.uid}
+                  onClick={() => setSelectedClaim(c)}
+                  className="cursor-pointer hover:bg-slate-50 dark:hover:bg-white/[0.03] transition-colors"
+                >
                   <td className="px-4 py-3 font-medium">
-                    <div>{c.name}</div>
+                    <div className="text-slate-900 dark:text-white hover:text-saffron-500 transition-colors">
+                      {c.name}
+                    </div>
                     <div className="text-xs text-slate-500">{c.email}</div>
                     {c.wasEdited && (
                       <div className="text-[11px] text-amber-500 mt-0.5" title={c.editReason}>
@@ -305,26 +294,15 @@ export function AdminLedger() {
                       </div>
                     )}
                   </td>
-                  <td className="px-4 py-3 text-xs">
+                  <td className="tabular-nums px-4 py-3 text-xs">
                     <div>Uni: {c.universityRoll || '-'}</div>
                     <div className="text-slate-500">Col: {c.collegeRoll || '-'}</div>
                   </td>
                   <td className="px-4 py-3 text-xs">{c.department || c.branchGroup}</td>
-                  <td className="tabular-nums px-4 py-3 font-medium">{inr(c.grossRefundable)}</td>
+                  <td className="tabular-nums px-4 py-3 font-bold text-saffron-500">{inr(c.grossRefundable)}</td>
                   <td className="tabular-nums px-4 py-3">{inr(c.adjustedForSeventhSem)}</td>
-                  <td className="tabular-nums px-4 py-3 font-bold text-saffron-500">{inr(c.netCashRefundDue)}</td>
-                  <td className="px-4 py-3">
-                    <select
-                      value={c.adjustmentStatus || 'PENDING'}
-                      onChange={(e) => updateStatus(c.uid, e.target.value)}
-                      className="px-2.5 py-1 rounded-lg bg-slate-50 dark:bg-[#07080d] border border-slate-300 dark:border-slate-700 text-xs font-semibold"
-                    >
-                      {STATUS_OPTIONS.map((s) => (
-                        <option key={s} value={s}>{s}</option>
-                      ))}
-                    </select>
-                  </td>
-                  <td className="px-4 py-3 text-right">
+                  <td className="tabular-nums px-4 py-3 font-semibold text-slate-900 dark:text-white">{inr(c.netCashRefundDue)}</td>
+                  <td className="px-4 py-3 text-right" onClick={(e) => e.stopPropagation()}>
                     <button
                       type="button"
                       onClick={() => deleteClaim(c.uid, c.name)}
@@ -340,6 +318,166 @@ export function AdminLedger() {
           </tbody>
         </table>
       </div>
+
+      {/* Petitioner Full Detail Modal */}
+      {selectedClaim &&
+        createPortal(
+          <div
+            onClick={() => setSelectedClaim(null)}
+            className="no-print fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 pb-[calc(1rem+env(safe-area-inset-bottom,0px))]"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="modal-enter max-w-3xl w-full max-h-[90dvh] overflow-y-auto overscroll-contain bg-white dark:bg-[#0c101a] border border-slate-200 dark:border-slate-800 rounded-xl p-5 sm:p-6 shadow-2xl space-y-5"
+            >
+              <div className="flex items-start justify-between gap-4 border-b border-slate-200 dark:border-slate-800 pb-3">
+                <div>
+                  <h3 className="text-base sm:text-lg font-extrabold text-slate-900 dark:text-white">
+                    {selectedClaim.name}
+                  </h3>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                    {selectedClaim.email} · {selectedClaim.department || '-'} ({selectedClaim.branchGroupLabel || selectedClaim.branchGroup})
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSelectedClaim(null)}
+                  aria-label="Close modal"
+                  className="btn-press p-1.5 rounded-lg border border-slate-200 dark:border-slate-800 text-slate-500 hover:text-slate-900 dark:hover:text-white"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              {/* Metadata Grid */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs bg-slate-50 dark:bg-[#07080d] border border-slate-200 dark:border-slate-800 rounded-xl p-3.5">
+                <div>
+                  <span className="block text-slate-500">University Roll</span>
+                  <span className="tabular-nums font-semibold text-slate-900 dark:text-white">{selectedClaim.universityRoll || '-'}</span>
+                </div>
+                <div>
+                  <span className="block text-slate-500">College Roll</span>
+                  <span className="tabular-nums font-semibold text-slate-900 dark:text-white">{selectedClaim.collegeRoll || '-'}</span>
+                </div>
+                <div>
+                  <span className="block text-slate-500">Fee Stream</span>
+                  <span className="font-semibold text-slate-900 dark:text-white">{selectedClaim.branchGroup || '-'}</span>
+                </div>
+                <div>
+                  <span className="block text-slate-500">Submitted</span>
+                  <span className="tabular-nums font-semibold text-slate-900 dark:text-white">
+                    {selectedClaim.submittedAt ? new Date(selectedClaim.submittedAt).toLocaleDateString('en-IN') : '-'}
+                  </span>
+                </div>
+              </div>
+
+              {/* Settlement Totals */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+                <div className="rounded-xl bg-saffron-600 text-white p-3.5">
+                  <div className="text-saffron-100">Total Excess Amount</div>
+                  <div className="tabular-nums text-lg font-extrabold mt-0.5">{inr(selectedClaim.grossRefundable)}</div>
+                </div>
+                <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-3.5">
+                  <div className="text-slate-500">
+                    {selectedClaim.adjustedSem ? `${selectedClaim.adjustedSem}th Sem Adjustment` : 'Next Sem Adjustment'}
+                  </div>
+                  <div className="tabular-nums text-lg font-extrabold text-slate-900 dark:text-white mt-0.5">
+                    {inr(selectedClaim.adjustedForSeventhSem)}
+                  </div>
+                </div>
+                <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-3.5">
+                  <div className="text-slate-500">Net Remainder / Balance</div>
+                  <div className="tabular-nums text-lg font-extrabold text-slate-900 dark:text-white mt-0.5">
+                    {inr(selectedClaim.netCashRefundDue)}
+                  </div>
+                </div>
+              </div>
+
+              {/* Edit Audit Notice */}
+              {selectedClaim.wasEdited && (
+                <div className="rounded-xl border border-amber-500/35 bg-amber-500/10 p-3.5 text-xs space-y-1">
+                  <div className="font-bold text-amber-600 dark:text-amber-400">
+                    Edited After PDF Parse — Reason: {selectedClaim.editReason || 'Not specified'}
+                  </div>
+                  {Array.isArray(selectedClaim.editDiff) && selectedClaim.editDiff.length > 0 && (
+                    <div className="text-slate-700 dark:text-slate-300 tabular-nums">
+                      {selectedClaim.editDiff
+                        .map((d) => `Sem ${d.sem}: ${d.changes.map((ch) => `${ch.field} ${ch.from} → ${ch.to}`).join(', ')}`)
+                        .join(' · ')}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Semester-Wise Breakdown */}
+              <div className="border border-slate-200 dark:border-slate-800 rounded-xl overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-slate-50 dark:bg-navy-900 uppercase text-slate-500">
+                    <tr>
+                      <th className="px-3 py-2">Sem</th>
+                      <th className="px-3 py-2">Original</th>
+                      <th className="px-3 py-2">Status</th>
+                      <th className="px-3 py-2">Paid</th>
+                      <th className="px-3 py-2">Fine</th>
+                      <th className="px-3 py-2">Arrear</th>
+                      <th className="px-3 py-2 text-right">Excess</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                    {(selectedClaim.breakdown || []).map((b) => (
+                      <tr key={b.sem}>
+                        <td className="px-3 py-2 font-semibold">{b.label}</td>
+                        <td className="tabular-nums px-3 py-2">{inr(b.originalFee)}</td>
+                        <td className="px-3 py-2">{String(b.status || '').replace('_', ' ')}</td>
+                        <td className="tabular-nums px-3 py-2">{inr(b.actualPaid)}</td>
+                        <td className="tabular-nums px-3 py-2">{inr(b.finePaid)}</td>
+                        <td className="tabular-nums px-3 py-2">{inr(b.arrearPaid || 0)}</td>
+                        <td className="tabular-nums px-3 py-2 text-right font-bold text-saffron-500">
+                          {inr(b.totalRefundable)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              {/* Bank Account Details */}
+              <div className="border border-slate-200 dark:border-slate-800 rounded-xl p-4">
+                <div className="flex items-center gap-2 font-bold text-xs uppercase tracking-wider text-slate-700 dark:text-slate-300 mb-3">
+                  <Landmark className="w-3.5 h-3.5 text-saffron-500" />
+                  Bank Disbursement Details
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 text-xs">
+                  <div>
+                    <span className="block text-slate-500">Account Holder</span>
+                    <span className="font-semibold text-slate-900 dark:text-white">{selectedClaim.bankDetails?.accountName || '-'}</span>
+                  </div>
+                  <div>
+                    <span className="block text-slate-500">Account Number</span>
+                    <span className="tabular-nums font-semibold text-slate-900 dark:text-white">{selectedClaim.bankDetails?.accountNumber || '-'}</span>
+                  </div>
+                  <div>
+                    <span className="block text-slate-500">IFSC Code</span>
+                    <span className="tabular-nums font-semibold text-slate-900 dark:text-white">{selectedClaim.bankDetails?.ifsc || '-'}</span>
+                  </div>
+                  <div>
+                    <span className="block text-slate-500">Bank Name</span>
+                    <span className="font-semibold text-slate-900 dark:text-white">{selectedClaim.bankDetails?.bankName || '-'}</span>
+                  </div>
+                  <div>
+                    <span className="block text-slate-500">Branch</span>
+                    <span className="font-semibold text-slate-900 dark:text-white">{selectedClaim.bankDetails?.branch || '-'}</span>
+                  </div>
+                  <div>
+                    <span className="block text-slate-500">Account Type</span>
+                    <span className="font-semibold text-slate-900 dark:text-white">{selectedClaim.bankDetails?.accountType || '-'}</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
     </div>
   );
 }
