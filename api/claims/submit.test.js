@@ -5,16 +5,23 @@ const mockGetAdminServices = vi.fn();
 const mockLoadPetitionerByUid = vi.fn();
 const mockVerifyBearerToken = vi.fn();
 const mockIsAdminUser = vi.fn();
+const mockIsFounderUser = vi.fn();
+const mockFindWhitelistEntry = vi.fn();
+const mockGetActiveUserCollections = vi.fn();
 
 vi.mock('../_lib/firebaseAdmin.js', () => ({
   getAdminServices: (...args) => mockGetAdminServices(...args),
   loadPetitionerByUid: (...args) => mockLoadPetitionerByUid(...args),
   verifyBearerToken: (...args) => mockVerifyBearerToken(...args),
   isAdminUser: (...args) => mockIsAdminUser(...args),
+  isFounderUser: (...args) => mockIsFounderUser(...args),
+  findWhitelistEntry: (...args) => mockFindWhitelistEntry(...args),
+  getActiveUserCollections: (...args) => mockGetActiveUserCollections(...args),
 }));
 
 import submitHandler, { sanitizeVerifiedReceipts, validateBankDetails } from './submit.js';
 import adminHandler from '../admin/claims.js';
+import whitelistHandler from '../admin/whitelist.js';
 
 function createRes() {
   const res = {
@@ -130,6 +137,9 @@ describe('POST /api/claims/submit', () => {
     mockLoadPetitionerByUid.mockResolvedValue({
       name: 'Student Four',
       department: 'ECE',
+      phone: '9876543210',
+      group: 'Phase 1',
+      caseSerialNumber: '42',
       'TFW Status': 'Yes',
       collections: {},
     });
@@ -153,6 +163,9 @@ describe('POST /api/claims/submit', () => {
     await submitHandler(req, res);
     expect(res.statusCode).toBe(200);
     expect(res.body.claim.isTfw).toBe(true);
+    expect(res.body.claim.phone).toBe('9876543210');
+    expect(res.body.claim.petitionGroup).toBe('Phase 1');
+    expect(res.body.claim.caseSerialNumber).toBe('42');
     expect(res.body.claim.grossRefundable).toBe(25150);
     expect(res.body.claim.adjustedForSeventhSem).toBe(2450);
     expect(res.body.claim.netCashRefundDue).toBe(22700);
@@ -194,5 +207,44 @@ describe('sanitizeVerifiedReceipts', () => {
     expect(clean['99']).toBeUndefined();
     expect(clean['2'].extraEvilKey).toBeUndefined();
     expect(clean['2'].academicPaid).toBe(500000);
+  });
+});
+
+describe('Defaulter Whitelist access & override', () => {
+  it('blocks non-whitelisted defaulter with 403 and allows whitelisted defaulter to submit', async () => {
+    mockVerifyBearerToken.mockResolvedValue({ uid: 'u_def', email: 'def@example.com' });
+    mockGetAdminServices.mockReturnValue({
+      db: { collection: () => ({ doc: () => ({ create: mockCreate }) }) },
+    });
+    mockLoadPetitionerByUid.mockResolvedValue({
+      id: 'u_def',
+      name: 'Defaulter Student',
+      department: 'CSE',
+      isDefaulter: true,
+      collections: {},
+    });
+
+    mockFindWhitelistEntry.mockResolvedValueOnce(null);
+    const res403 = createRes();
+    await submitHandler({ method: 'POST', body: { bankDetails: VALID_BANK } }, res403);
+    expect(res403.statusCode).toBe(403);
+
+    mockFindWhitelistEntry.mockResolvedValueOnce({ id: 'u_def', reason: 'Approved' });
+    mockCreate.mockResolvedValue({});
+    const res200 = createRes();
+    await submitHandler({ method: 'POST', body: { bankDetails: VALID_BANK, semesterInputs: [] } }, res200);
+    expect(res200.statusCode).toBe(200);
+    expect(res200.body.claim.whitelistedOverride).toBe(true);
+  });
+
+  it('rejects non-founder admin on /api/admin/whitelist with 403', async () => {
+    mockVerifyBearerToken.mockResolvedValue({ uid: 'adm1', email: 'admin@example.com' });
+    mockGetAdminServices.mockReturnValue({ db: {} });
+    mockLoadPetitionerByUid.mockResolvedValue({ role: 'admin' });
+    mockIsFounderUser.mockReturnValue(false);
+
+    const res = createRes();
+    await whitelistHandler({ method: 'GET', query: {} }, res);
+    expect(res.statusCode).toBe(403);
   });
 });

@@ -49,7 +49,29 @@ export default function App() {
       try {
         const profile = await loadPetitionerProfile(user);
         setPetitioner(profile);
-        setEligibility(evaluatePetitionerEligibility(profile));
+        let evalResult = evaluatePetitionerEligibility(profile);
+        if (!evalResult.eligible) {
+          try {
+            const token = await user.getIdToken();
+            const res = await fetch('/api/claims/whitelist-status', {
+              headers: { Authorization: `Bearer ${token}` },
+            });
+            if (res.ok) {
+              const wl = await res.json();
+              if (wl.whitelisted) {
+                evalResult = {
+                  ...evalResult,
+                  eligible: true,
+                  whitelisted: true,
+                  whitelistReason: wl.entry?.reason || '',
+                };
+              }
+            }
+          } catch {
+            // keep ineligible if whitelist check fails
+          }
+        }
+        setEligibility(evalResult);
         const claim = await fetchExistingClaim(user.uid);
         setExistingClaim(claim);
       } finally {
@@ -158,7 +180,7 @@ export default function App() {
         ) : !firebaseUser ? (
           <LoginCard />
         ) : tab === 'admin' && isAdmin ? (
-          <AdminLedger />
+          <AdminLedger isFounder={role === 'founder'} />
         ) : (
           <>
             <EligibilityBanner eligibility={eligibility} />

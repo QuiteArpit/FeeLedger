@@ -1,4 +1,5 @@
 import {
+  getActiveUserCollections,
   getAdminServices,
   isAdminUser,
   loadPetitionerByUid,
@@ -6,6 +7,63 @@ import {
 } from '../_lib/firebaseAdmin.js';
 
 const VALID_UID = /^[A-Za-z0-9_-]{1,128}$/;
+
+async function enrichClaimsWithPetitionerInfo(db, claims) {
+  const needsEnrichment = claims.some((c) => !c.email || !c.phone || !c.petitionGroup);
+  if (!needsEnrichment || typeof getActiveUserCollections !== 'function') return claims;
+
+  const cols = await getActiveUserCollections(db);
+  const byIdOrUid = new Map();
+  const byEmail = new Map();
+
+  const snaps = await Promise.all(
+    cols.map((col) =>
+      db
+        .collection(col)
+        .get()
+        .then((snap) => ({ col, snap }))
+        .catch(() => null)
+    )
+  );
+
+  for (const entry of snaps) {
+    if (!entry?.snap) continue;
+    for (const d of entry.snap.docs) {
+      const data = { id: d.id, collectionName: entry.col, ...d.data() };
+      byIdOrUid.set(d.id, data);
+      if (data.uid) byIdOrUid.set(String(data.uid), data);
+      const em = String(
+        data.email || data.Email || data['Contact Email'] || data.authEmail || ''
+      )
+        .trim()
+        .toLowerCase();
+      if (em) byEmail.set(em, data);
+    }
+  }
+
+  return claims.map((c) => {
+    if (c.email && c.phone && c.petitionGroup) return c;
+    const rec =
+      byIdOrUid.get(String(c.uid || c.id || '')) ||
+      byEmail.get(String(c.email || '').trim().toLowerCase());
+    if (!rec) return c;
+    return {
+      ...c,
+      email:
+        c.email || rec.email || rec.Email || rec['Contact Email'] || rec.authEmail || '',
+      phone: c.phone || rec.phone || rec.contactNo || rec.mobile || '',
+      petitionGroup:
+        c.petitionGroup ||
+        rec.group ||
+        rec.phase ||
+        rec.petitionNumber ||
+        rec.collectionName ||
+        '',
+      caseSerialNumber:
+        c.caseSerialNumber || rec.caseSerialNumber || rec.serialNumber || '',
+    };
+  });
+}
 
 export default async function handler(req, res) {
   let decoded;
@@ -25,7 +83,8 @@ export default async function handler(req, res) {
 
     if (req.method === 'GET') {
       const snap = await db.collection('fee_refund_claims').orderBy('updatedAt', 'desc').get();
-      const claims = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+      const rawClaims = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+      const claims = await enrichClaimsWithPetitionerInfo(db, rawClaims);
       return res.status(200).json({ claims });
     }
 

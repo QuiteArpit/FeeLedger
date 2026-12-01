@@ -21,7 +21,12 @@ export function buildOfficialClaimPdfDoc({ petitioner, summary, existingClaim, b
   const phone = petitioner.phone || petitioner.contactNo || petitioner.mobile || '-';
   const email = petitioner.email || '-';
   const petitionGroup =
-    petitioner.group || petitioner.phase || petitioner.petitionNumber || petitioner.collectionName || '-';
+    petitioner.petitionGroup ||
+    petitioner.group ||
+    petitioner.phase ||
+    petitioner.petitionNumber ||
+    petitioner.collectionName ||
+    '-';
   const caseSerial = petitioner.caseSerialNumber || petitioner.serialNumber || '-';
 
   let y = 15;
