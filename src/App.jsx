@@ -165,6 +165,7 @@ export default function App() {
             {eligibility?.eligible && petitioner && (
               <RefundCalculator
                 petitioner={petitioner}
+                eligibility={eligibility}
                 existingClaim={existingClaim}
                 onClaimSaved={(claim) => setExistingClaim(claim)}
               />

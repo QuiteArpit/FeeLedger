@@ -115,7 +115,6 @@ export default async function handler(req, res) {
       editReason: actuallyEdited ? String(editReason).trim() : '',
       editDiff: editDiff.list,
       verifiedReceipts,
-      adjustmentStatus: 'PENDING',
       submittedAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     };

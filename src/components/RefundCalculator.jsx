@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
-  Printer,
+  Download,
   Send,
   CheckCircle2,
   AlertCircle,
@@ -28,7 +28,7 @@ import { extractLinesFromPdfFile, parseBcrecReceipt } from '../utils/receiptPars
 const inr = (n) => `₹${Number(n || 0).toLocaleString('en-IN')}`;
 const REQUIRED_SEMS = [2, 3, 4, 5, 6];
 
-export function RefundCalculator({ petitioner, existingClaim, onClaimSaved }) {
+export function RefundCalculator({ petitioner, eligibility, existingClaim, onClaimSaved }) {
   const isLocked = Boolean(existingClaim);
 
   const detectedGroup = useMemo(
@@ -289,6 +289,9 @@ export function RefundCalculator({ petitioner, existingClaim, onClaimSaved }) {
       }
       if (!res.ok) throw new Error(data.error || 'Failed to submit claim.');
       onClaimSaved?.(data.claim);
+      setTimeout(() => {
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }, 60);
     } catch (err) {
       setSubmitError(err.message);
     } finally {
@@ -300,27 +303,53 @@ export function RefundCalculator({ petitioner, existingClaim, onClaimSaved }) {
   const uniRoll = petitioner.universityRoll || petitioner.rollNo || '-';
   const colRoll = petitioner.collegeRoll || '-';
   const dept = petitioner.department || petitioner.dept || petitioner.branch || '-';
+  const phone = petitioner.phone || petitioner.contactNo || petitioner.mobile || '-';
+  const petitionGroup =
+    petitioner.group || petitioner.phase || petitioner.petitionNumber || petitioner.collectionName || '-';
+  const caseSerial = petitioner.caseSerialNumber || petitioner.serialNumber || '-';
 
   return (
-    <div className="space-y-6">
-      {/* Print-Only Legal Header */}
-      <div className="hidden print-only border-b-2 border-slate-800 pb-3 mb-4">
-        <h1 className="text-xl font-bold uppercase tracking-wide">
-          BCREC Fee Refund &amp; 7th Semester Adjustment Claim Sheet
-        </h1>
-        <p className="text-xs text-slate-600 mt-1">
-          Pursuant to Supreme Court of India Judgment in Civil Appeal @ SLP (C) No. 13237 of 2026 (2026 INSC 1120, dated 14.10.2026) &amp; Calcutta High Court Division Bench MAT 268/2026 (dated 23.03.2026).
+    <div className="space-y-6 print:space-y-2.5">
+      {/* Print-Only Official Legal Header & Firestore Petition Dossier */}
+      <div className="hidden print-only border-b-2 border-slate-900 pb-2 mb-2">
+        <div className="flex items-start justify-between gap-4">
+          <div>
+            <h1 className="text-base font-extrabold uppercase tracking-wide text-slate-900">
+              Students Welfare Association of Bengal (वकालतनामा)
+            </h1>
+            <p className="text-xs font-bold text-slate-800">
+              BCREC Fee Refund &amp; Semester Adjustment Claim Sheet (B.Tech 2023–2027)
+            </p>
+          </div>
+          <div className="text-right text-[10px] text-slate-600 tabular-nums">
+            <div>Claim ID: {existingClaim?.uid || petitioner.uid || petitioner.id || '-'}</div>
+            <div>Submitted: {existingClaim?.submittedAt ? new Date(existingClaim.submittedAt).toLocaleDateString('en-IN') : '-'}</div>
+          </div>
+        </div>
+        <p className="text-[10px] text-slate-600 mt-1">
+          Pursuant to Supreme Court Judgment in Civil Appeal @ SLP (C) No. 13237 of 2026 (2026 INSC 1120, dated 14.10.2026) &amp; Calcutta High Court Division Bench MAT 268/2026 (dated 23.03.2026).
         </p>
+
+        <div className="mt-2 pt-2 border-t border-slate-300 grid grid-cols-2 gap-x-6 gap-y-1 text-[10.5px]">
+          <div><span className="text-slate-700">Name:</span> <strong>{studentName}</strong></div>
+          <div><span className="text-slate-700">Department:</span> <strong>{dept}</strong></div>
+          <div><span className="text-slate-700">College Roll:</span> <strong className="tabular-nums">{colRoll}</strong></div>
+          <div><span className="text-slate-700">University Roll:</span> <strong className="tabular-nums">{uniRoll}</strong></div>
+          <div><span className="text-slate-700">Email:</span> <strong>{petitioner.email || '-'}</strong></div>
+          <div><span className="text-slate-700">Phone:</span> <strong className="tabular-nums">{phone}</strong></div>
+          <div><span className="text-slate-700">Fee Stream:</span> <strong>{STREAM_GROUPS[branchGroup].label}</strong></div>
+          <div><span className="text-slate-700">Petition / Group:</span> <strong>{petitionGroup}{caseSerial !== '-' ? ` (#${caseSerial})` : ''}</strong></div>
+        </div>
       </div>
 
-      {/* Locked Post-Submission Banner */}
+      {/* Locked Post-Submission Banner (Screen only; print uses official header above) */}
       {isLocked && (
-        <div className="rounded-xl border border-emerald-500/35 bg-emerald-500/[0.07] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 print-card">
+        <div className="no-print rounded-xl border border-emerald-500/35 bg-emerald-500/[0.07] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="flex items-start gap-3">
             <Lock className="w-4 h-4 text-emerald-500 shrink-0 mt-0.5" />
             <div>
               <h3 className="font-bold text-slate-900 dark:text-white text-sm">
-                Claim Submitted &amp; Locked ({existingClaim.adjustmentStatus || 'PENDING'})
+                Claim Submitted &amp; Locked
               </h3>
               <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5">
                 Your fee ledger and bank details are permanently recorded on your account. To request a correction, contact the Core 0 Legal Team to reset your submission.
@@ -329,17 +358,20 @@ export function RefundCalculator({ petitioner, existingClaim, onClaimSaved }) {
           </div>
           <button
             type="button"
-            onClick={() => window.print()}
+            onClick={async () => {
+              const { downloadOfficialClaimPdf } = await import('../utils/claimPdfGenerator.js');
+              downloadOfficialClaimPdf({ petitioner, summary, existingClaim, bank });
+            }}
             className="no-print btn-press px-4 py-2 rounded-lg bg-saffron-500 hover:bg-saffron-600 text-white text-xs font-semibold inline-flex items-center justify-center gap-2 shrink-0"
           >
-            <Printer className="w-4 h-4" />
-            Print / Save Claim Sheet
+            <Download className="w-4 h-4" />
+            Download Claim Sheet (PDF)
           </button>
         </div>
       )}
 
-      {/* Preloaded Student Profile */}
-      <div className="bg-white dark:bg-[#0c101a] border border-slate-200 dark:border-slate-800 rounded-xl p-4 print-card">
+      {/* Preloaded Student Profile (Screen only; print uses compact dossier header) */}
+      <div className="no-print bg-white dark:bg-[#0c101a] border border-slate-200 dark:border-slate-800 rounded-xl p-4">
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 text-sm">
           <div>
             <span className="block text-[11px] uppercase tracking-wider text-slate-500">Name</span>
@@ -545,7 +577,7 @@ export function RefundCalculator({ petitioner, existingClaim, onClaimSaved }) {
             </div>
 
             <div className="overflow-x-auto">
-              <table className="w-full text-left text-sm">
+              <table className="print-table w-full text-left text-sm">
                 <thead className="bg-slate-50 dark:bg-navy-900 text-xs uppercase text-slate-500 dark:text-slate-400">
                   <tr>
                     <th className="px-4 py-3">Semester</th>
@@ -990,14 +1022,16 @@ export function RefundCalculator({ petitioner, existingClaim, onClaimSaved }) {
 
       {/* Print-Only Signature Block */}
       {isLocked && (
-        <div className="hidden print-only mt-10 pt-6 border-t border-slate-300 flex justify-between text-xs text-slate-600">
-          <div>
-            <p className="font-semibold text-slate-800">Submitted by Petitioner:</p>
-            <p className="mt-6">Signature: ________________________</p>
-          </div>
-          <div className="text-right">
-            <p className="font-semibold text-slate-800">College Accounts Verification:</p>
-            <p className="mt-6">Stamp &amp; Signature: ________________________</p>
+        <div className="hidden print-only mt-4 pt-4 border-t border-slate-400 break-inside-avoid">
+          <div className="flex justify-between text-[10.5px] text-slate-700">
+            <div>
+              <p className="font-semibold text-slate-900">Submitted by Petitioner ({studentName}):</p>
+              <p className="mt-7">Signature &amp; Date: ____________________________</p>
+            </div>
+            <div className="text-right">
+              <p className="font-semibold text-slate-900">College Accounts Verification:</p>
+              <p className="mt-7">Authorized Stamp &amp; Signature: ____________________________</p>
+            </div>
           </div>
         </div>
       )}
