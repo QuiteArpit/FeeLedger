@@ -156,12 +156,18 @@ export function EligibilityBanner({ eligibility }) {
           )}
           <div>
             <h3 className="font-bold text-sm text-slate-900 dark:text-white">
-              {eligibility.eligible
+              {eligibility.whitelisted
+                ? 'Calculator Unlocked — Founder Whitelist Override'
+                : eligibility.eligible
                 ? 'Non-Defaulter Petitioner Verified'
                 : 'Calculator Locked — Pending Contribution Dues'}
             </h3>
             <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
-              {eligibility.eligible
+              {eligibility.whitelisted
+                ? `Access granted via Super Admin / Founder whitelist despite pending dues.${
+                    eligibility.whitelistReason ? ` Note: ${eligibility.whitelistReason}` : ''
+                  }`
+                : eligibility.eligible
                 ? 'All required legal contribution phases on vakalatnama.co.in are cleared.'
                 : eligibility.reason || 'Clear your pending dues on vakalatnama.co.in to unlock.'}
             </p>

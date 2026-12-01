@@ -6,6 +6,7 @@ import {
 } from '../../src/constants/feeTables.js';
 import { evaluatePetitionerEligibility } from '../../src/constants/eligibility.js';
 import {
+  findWhitelistEntry,
   getAdminServices,
   loadPetitionerByUid,
   verifyBearerToken,
@@ -70,9 +71,25 @@ export default async function handler(req, res) {
       return res.status(404).json({ error: 'Petitioner record not found in Vakalatnama database.' });
     }
 
+    const email =
+      userRecord.email ||
+      userRecord.Email ||
+      userRecord['Contact Email'] ||
+      userRecord.authEmail ||
+      decoded.email ||
+      '';
+
     const eligibility = evaluatePetitionerEligibility(userRecord);
+    let whitelistedOverride = false;
     if (!eligibility.eligible) {
-      return res.status(403).json({ error: eligibility.reason || 'Pending dues detected.' });
+      const wl =
+        typeof findWhitelistEntry === 'function'
+          ? await findWhitelistEntry(db, { uid: decoded.uid, docId: userRecord.id, email })
+          : null;
+      if (!wl) {
+        return res.status(403).json({ error: eligibility.reason || 'Pending dues detected.' });
+      }
+      whitelistedOverride = true;
     }
 
     const rawDept = String(
@@ -105,13 +122,24 @@ export default async function handler(req, res) {
       return res.status(400).json({ error: 'Please provide a reason for editing the parsed amounts.' });
     }
 
-    const email =
-      userRecord.email || userRecord.Email || userRecord['Contact Email'] || decoded.email || '';
+    const phone =
+      userRecord.phone || userRecord.contactNo || userRecord.mobile || '';
+    const petitionGroup =
+      userRecord.group ||
+      userRecord.phase ||
+      userRecord.petitionNumber ||
+      userRecord.collectionName ||
+      '';
+    const caseSerialNumber =
+      userRecord.caseSerialNumber || userRecord.serialNumber || '';
 
     const claimDoc = {
       uid: decoded.uid,
       name: userRecord.fullName || userRecord.name || 'Petitioner',
       email,
+      phone,
+      petitionGroup,
+      caseSerialNumber,
       universityRoll: userRecord.universityRoll || userRecord.rollNo || '',
       collegeRoll: userRecord.collegeRoll || '',
       department: rawDept,
@@ -121,6 +149,7 @@ export default async function handler(req, res) {
       editReason: actuallyEdited ? String(editReason).trim() : '',
       editDiff: editDiff.list,
       verifiedReceipts,
+      whitelistedOverride,
       submittedAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     };

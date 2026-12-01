@@ -37,3 +37,7 @@ export function isAdminRole(userRecord, decodedToken = null) {
   const r = resolveAdminRole(userRecord, decodedToken);
   return r === 'founder' || r === 'admin';
 }
+
+export function isFounderRole(userRecord, decodedToken = null) {
+  return resolveAdminRole(userRecord, decodedToken) === 'founder';
+}

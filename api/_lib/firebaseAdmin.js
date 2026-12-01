@@ -3,7 +3,7 @@ import path from 'node:path';
 import { cert, getApp, getApps, initializeApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
 import { getFirestore } from 'firebase-admin/firestore';
-import { isAdminRole } from '../../src/constants/roles.js';
+import { isAdminRole, isFounderRole } from '../../src/constants/roles.js';
 
 function loadServiceAccountCredential() {
   // 1. Prefer local git-ignored service-account JSON file if present (avoids .env escaping issues)
@@ -82,7 +82,7 @@ export async function verifyBearerToken(req) {
   return auth.verifyIdToken(token);
 }
 
-export async function loadPetitionerByUid(db, uid, email) {
+export async function getActiveUserCollections(db) {
   const cols = ['users'];
   try {
     const grp = await db.collection('settings').doc('groups').get();
@@ -94,18 +94,27 @@ export async function loadPetitionerByUid(db, uid, email) {
   } catch {
     // fallback to ['users']
   }
+  return cols;
+}
+
+export async function loadPetitionerByUid(db, uid, email) {
+  const cols = await getActiveUserCollections(db);
 
   for (const col of cols) {
     const docSnap = await db.collection(col).doc(uid).get().catch(() => null);
-    if (docSnap && docSnap.exists) return { id: docSnap.id, ...docSnap.data() };
+    if (docSnap && docSnap.exists) return { id: docSnap.id, collectionName: col, ...docSnap.data() };
   }
 
   for (const col of cols) {
     const byUid = await db.collection(col).where('uid', '==', uid).limit(1).get().catch(() => null);
-    if (byUid && !byUid.empty) return { id: byUid.docs[0].id, ...byUid.docs[0].data() };
+    if (byUid && !byUid.empty) {
+      return { id: byUid.docs[0].id, collectionName: col, ...byUid.docs[0].data() };
+    }
     if (email) {
       const byEmail = await db.collection(col).where('email', '==', email).limit(1).get().catch(() => null);
-      if (byEmail && !byEmail.empty) return { id: byEmail.docs[0].id, ...byEmail.docs[0].data() };
+      if (byEmail && !byEmail.empty) {
+        return { id: byEmail.docs[0].id, collectionName: col, ...byEmail.docs[0].data() };
+      }
     }
   }
   return null;
@@ -113,4 +122,28 @@ export async function loadPetitionerByUid(db, uid, email) {
 
 export function isAdminUser(userRecord, decodedToken) {
   return isAdminRole(userRecord, decodedToken);
+}
+
+export function isFounderUser(userRecord, decodedToken) {
+  return isFounderRole(userRecord, decodedToken);
+}
+
+export async function findWhitelistEntry(db, { uid, docId, email } = {}) {
+  const col = db.collection('fee_refund_whitelist');
+  if (uid) {
+    const byUid = await col.doc(String(uid)).get().catch(() => null);
+    if (byUid && byUid.exists) return { id: byUid.id, ...byUid.data() };
+  }
+  if (docId && String(docId) !== String(uid || '')) {
+    const byDocId = await col.doc(String(docId)).get().catch(() => null);
+    if (byDocId && byDocId.exists) return { id: byDocId.id, ...byDocId.data() };
+  }
+  const cleanEmail = String(email || '').trim().toLowerCase();
+  if (cleanEmail) {
+    const byEmail = await col.where('email', '==', cleanEmail).limit(1).get().catch(() => null);
+    if (byEmail && !byEmail.empty) {
+      return { id: byEmail.docs[0].id, ...byEmail.docs[0].data() };
+    }
+  }
+  return null;
 }
