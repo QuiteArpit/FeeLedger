@@ -1,4 +1,4 @@
-import { PAYMENT_STATUS, STREAM_GROUPS } from '../constants/feeTables.js';
+import { PAYMENT_STATUS, getSemesterFees } from '../constants/feeTables.js';
 
 /**
  * Reconstructs visual lines from pdfjs-dist text items using Y/X coordinates.
@@ -63,8 +63,8 @@ export async function extractLinesFromPdfFile(file) {
 
 const parseAmount = (str) => Number(String(str || '0').replace(/,/g, ''));
 
-function getMasterForSem(branchGroup, sem) {
-  const fees = STREAM_GROUPS[branchGroup]?.fees || STREAM_GROUPS.GROUP_A.fees;
+function getMasterForSem(branchGroup, sem, isTfw = false) {
+  const fees = getSemesterFees(branchGroup, isTfw);
   // 8th sem (out-of-scope) mirrors 7th sem revised/original for splitting combined receipts
   return fees[sem] || fees[7];
 }
@@ -73,7 +73,7 @@ function getMasterForSem(branchGroup, sem) {
  * Splits a combined academic total across startSem..endSem using master fee tables,
  * then returns only the in-scope (2nd-7th) semester allocations.
  */
-function allocateAcrossSemesters(startSem, endSem, academicPaid, finePaid, arrearPaid, branchGroup) {
+function allocateAcrossSemesters(startSem, endSem, academicPaid, finePaid, arrearPaid, branchGroup, isTfw = false) {
   const allSems = [];
   for (let s = startSem; s <= endSem; s++) allSems.push(s);
 
@@ -86,15 +86,15 @@ function allocateAcrossSemesters(startSem, endSem, academicPaid, finePaid, arrea
     );
   }
 
-  const totalRevised = allSems.reduce((sum, s) => sum + getMasterForSem(branchGroup, s).revised, 0);
-  const totalOriginal = allSems.reduce((sum, s) => sum + getMasterForSem(branchGroup, s).original, 0);
+  const totalRevised = allSems.reduce((sum, s) => sum + getMasterForSem(branchGroup, s, isTfw).revised, 0);
+  const totalOriginal = allSems.reduce((sum, s) => sum + getMasterForSem(branchGroup, s, isTfw).original, 0);
 
   let perSemPaid = new Map();
 
   if (Math.abs(academicPaid - totalRevised) <= 10) {
-    for (const s of allSems) perSemPaid.set(s, getMasterForSem(branchGroup, s).revised);
+    for (const s of allSems) perSemPaid.set(s, getMasterForSem(branchGroup, s, isTfw).revised);
   } else if (Math.abs(academicPaid - totalOriginal) <= 10) {
-    for (const s of allSems) perSemPaid.set(s, getMasterForSem(branchGroup, s).original);
+    for (const s of allSems) perSemPaid.set(s, getMasterForSem(branchGroup, s, isTfw).original);
   } else {
     // Proportional allocation weighted by each semester's revised fee
     let remaining = academicPaid;
@@ -102,7 +102,7 @@ function allocateAcrossSemesters(startSem, endSem, academicPaid, finePaid, arrea
       if (idx === allSems.length - 1) {
         perSemPaid.set(s, Math.max(0, Math.round(remaining)));
       } else {
-        const share = Math.round((academicPaid * getMasterForSem(branchGroup, s).revised) / totalRevised);
+        const share = Math.round((academicPaid * getMasterForSem(branchGroup, s, isTfw).revised) / totalRevised);
         perSemPaid.set(s, share);
         remaining -= share;
       }
@@ -110,7 +110,7 @@ function allocateAcrossSemesters(startSem, endSem, academicPaid, finePaid, arrea
   }
 
   return inScopeSems.map((sem, idx) => {
-    const master = getMasterForSem(branchGroup, sem);
+    const master = getMasterForSem(branchGroup, sem, isTfw);
     const paid = perSemPaid.get(sem) || 0;
     const status = paid <= master.original ? PAYMENT_STATUS.PAID_ORIGINAL : PAYMENT_STATUS.PAID_REVISED;
     return {
@@ -127,7 +127,7 @@ function allocateAcrossSemesters(startSem, endSem, academicPaid, finePaid, arrea
  * Parses a BCREC Money Receipt (single semester or combined "X to Y" semesters).
  * Separates Academic Fees, Hostel Charges (excluded), and Late Fines (100% refundable).
  */
-export function parseBcrecReceipt(input, branchGroup = 'GROUP_A') {
+export function parseBcrecReceipt(input, branchGroup = 'GROUP_A', options = {}) {
   const lines = Array.isArray(input) ? input : String(input || '').split(/\r?\n/);
   const fullText = lines.join('\n');
 
@@ -205,13 +205,20 @@ export function parseBcrecReceipt(input, branchGroup = 'GROUP_A') {
   const roundedAcademic = Math.round(academicPaid);
   const roundedFine = Math.round(finePaid);
   const roundedArrear = Math.round(arrearPaid);
+  const hasTuition = items.some((it) => it.category === 'ACADEMIC' && /TUITION/i.test(it.label));
+  const isTfw =
+    typeof options.isTfw === 'boolean'
+      ? options.isTfw
+      : roundedAcademic > 0 && !hasTuition;
+
   const allocations = allocateAcrossSemesters(
     startSem,
     endSem,
     roundedAcademic,
     roundedFine,
     roundedArrear,
-    branchGroup
+    branchGroup,
+    isTfw
   );
 
   return {
@@ -221,6 +228,7 @@ export function parseBcrecReceipt(input, branchGroup = 'GROUP_A') {
     startSem,
     endSem,
     isCombined: endSem > startSem,
+    isTfw,
     sem: allocations[0].sem,
     academicPaid: allocations[0].academicPaid,
     finePaid: roundedFine,

@@ -20,6 +20,9 @@ import {
   buildDefaultSemesterInputs,
   calculateRefundSummary,
   computeEditDiff,
+  formatDepartmentAbbrev,
+  getSemesterFees,
+  isTfwPetitioner,
   mapDeptToStreamGroup,
 } from '../constants/feeTables.js';
 import { auth } from '../firebase.js';
@@ -42,6 +45,10 @@ export function RefundCalculator({ petitioner, eligibility, existingClaim, onCla
   const rawDept = String(
     petitioner.department || petitioner.dept || petitioner.branch || ''
   ).trim();
+  const isTfw = useMemo(
+    () => Boolean(existingClaim?.isTfw ?? isTfwPetitioner(petitioner)),
+    [existingClaim, petitioner]
+  );
   const [inputs, setInputs] = useState(() => {
     if (existingClaim?.breakdown?.length >= 6) {
       return existingClaim.breakdown.map((b) => ({
@@ -52,7 +59,9 @@ export function RefundCalculator({ petitioner, eligibility, existingClaim, onCla
         arrearPaid: b.arrearPaid || 0,
       }));
     }
-    return buildDefaultSemesterInputs(detectedGroup);
+    return buildDefaultSemesterInputs(detectedGroup, {
+      isTfw: Boolean(existingClaim?.isTfw ?? isTfwPetitioner(petitioner)),
+    });
   });
 
   // Receipt parsing state
@@ -104,8 +113,8 @@ export function RefundCalculator({ petitioner, eligibility, existingClaim, onCla
   }, [allRequiredParsed, isLocked]);
 
   const summary = useMemo(
-    () => calculateRefundSummary(branchGroup, inputs),
-    [branchGroup, inputs]
+    () => calculateRefundSummary(branchGroup, inputs, { isTfw }),
+    [branchGroup, inputs, isTfw]
   );
 
   const editDiff = useMemo(
@@ -115,7 +124,7 @@ export function RefundCalculator({ petitioner, eligibility, existingClaim, onCla
   const hasActualEdits = editDiff.list.length > 0;
 
   const handleResetToParsed = () => {
-    const defaults = buildDefaultSemesterInputs(branchGroup);
+    const defaults = buildDefaultSemesterInputs(branchGroup, { isTfw });
     setInputs(
       defaults.map((row) => {
         const v = verifiedSems[row.sem];
@@ -135,7 +144,7 @@ export function RefundCalculator({ petitioner, eligibility, existingClaim, onCla
   };
 
   const updateRow = (sem, patch) => {
-    const fees = STREAM_GROUPS[branchGroup].fees;
+    const fees = getSemesterFees(branchGroup, isTfw);
     setInputs((prev) =>
       prev.map((row) => {
         if (row.sem !== sem) return row;
@@ -164,7 +173,7 @@ export function RefundCalculator({ petitioner, eligibility, existingClaim, onCla
     for (const file of files) {
       try {
         const lines = await extractLinesFromPdfFile(file);
-        const parsed = parseBcrecReceipt(lines, branchGroup);
+        const parsed = parseBcrecReceipt(lines, branchGroup, { isTfw });
 
         const recRolls = [parsed.collegeRoll, parsed.universityRoll].filter(Boolean);
         if (petRolls.length > 0 && recRolls.length > 0 && !recRolls.some((r) => petRolls.includes(r))) {
@@ -210,7 +219,7 @@ export function RefundCalculator({ petitioner, eligibility, existingClaim, onCla
         const parts = [
           parsed.isCombined
             ? `Combined (${parsed.startSem} to ${parsed.endSem}) → ${semDesc}`
-            : `${semDesc} Academic`,
+            : `${semDesc} Academic${parsed.isTfw ? ' (TFW)' : ''}`,
         ];
         if (parsed.finePaid > 0) parts.push(`${inr(parsed.finePaid)} Fine`);
         if (parsed.arrearPaid > 0) parts.push(`${inr(parsed.arrearPaid)} Arrear`);
@@ -272,6 +281,7 @@ export function RefundCalculator({ petitioner, eligibility, existingClaim, onCla
         },
         body: JSON.stringify({
           branchGroup,
+          isTfw,
           semesterInputs: inputs,
           bankDetails: { ...bank, accountNumber: acct, confirmAccountNumber: confirmAcct, ifsc },
           wasEdited: hasActualEdits,
@@ -302,7 +312,7 @@ export function RefundCalculator({ petitioner, eligibility, existingClaim, onCla
   const studentName = petitioner.fullName || petitioner.name || 'Petitioner';
   const uniRoll = petitioner.universityRoll || petitioner.rollNo || '-';
   const colRoll = petitioner.collegeRoll || '-';
-  const dept = petitioner.department || petitioner.dept || petitioner.branch || '-';
+  const dept = formatDepartmentAbbrev(petitioner.department || petitioner.dept || petitioner.branch || '-');
   const phone = petitioner.phone || petitioner.contactNo || petitioner.mobile || '-';
   const petitionGroup =
     petitioner.group || petitioner.phase || petitioner.petitionNumber || petitioner.collectionName || '-';
@@ -337,7 +347,7 @@ export function RefundCalculator({ petitioner, eligibility, existingClaim, onCla
           <div><span className="text-slate-700">University Roll:</span> <strong className="tabular-nums">{uniRoll}</strong></div>
           <div><span className="text-slate-700">Email:</span> <strong>{petitioner.email || '-'}</strong></div>
           <div><span className="text-slate-700">Phone:</span> <strong className="tabular-nums">{phone}</strong></div>
-          <div><span className="text-slate-700">Fee Stream:</span> <strong>{STREAM_GROUPS[branchGroup].label}</strong></div>
+          <div><span className="text-slate-700">Fee Stream:</span> <strong>{STREAM_GROUPS[branchGroup].label}{isTfw ? ' (TFW)' : ''}</strong></div>
           <div><span className="text-slate-700">Petition / Group:</span> <strong>{petitionGroup}{caseSerial !== '-' ? ` (#${caseSerial})` : ''}</strong></div>
         </div>
       </div>
@@ -543,8 +553,13 @@ export function RefundCalculator({ petitioner, eligibility, existingClaim, onCla
           >
             <div className="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
               <div>
-                <h3 className="font-bold text-slate-900 dark:text-white text-sm sm:text-base">
-                  Academic Fee Ledger (2nd – 8th Semester, Without Hostel)
+                <h3 className="font-bold text-slate-900 dark:text-white text-sm sm:text-base flex items-center gap-2">
+                  <span>Academic Fee Ledger (2nd – 8th Semester, Without Hostel)</span>
+                  {isTfw && (
+                    <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-500/15 text-indigo-600 dark:text-indigo-300 border border-indigo-500/30">
+                      TFW
+                    </span>
+                  )}
                 </h3>
                 <p className="text-xs text-slate-500 dark:text-slate-400">
                   {isLocked
@@ -644,7 +659,7 @@ export function RefundCalculator({ petitioner, eligibility, existingClaim, onCla
                           <input
                             type="number"
                             min="0"
-                            disabled={rowDisabled || row.status !== PAYMENT_STATUS.PAID_REVISED}
+                            disabled={rowDisabled || row.status === PAYMENT_STATUS.NOT_PAID}
                             value={row.actualPaid}
                             onChange={(e) => updateRow(row.sem, { actualPaid: e.target.value })}
                             className={`w-28 px-2.5 py-1.5 rounded-lg border text-xs font-semibold text-slate-900 dark:text-white disabled:opacity-65 disabled:cursor-not-allowed ${fieldRing('actualPaid')}`}

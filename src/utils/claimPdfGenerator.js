@@ -1,6 +1,6 @@
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
-import { STREAM_GROUPS } from '../constants/feeTables.js';
+import { STREAM_GROUPS, formatDepartmentAbbrev } from '../constants/feeTables.js';
 
 const rs = (n) => `Rs. ${Number(n || 0).toLocaleString('en-IN')}`;
 
@@ -17,7 +17,7 @@ export function buildOfficialClaimPdfDoc({ petitioner, summary, existingClaim, b
   const studentName = petitioner.fullName || petitioner.name || 'Petitioner';
   const uniRoll = petitioner.universityRoll || petitioner.rollNo || '-';
   const colRoll = petitioner.collegeRoll || '-';
-  const dept = petitioner.department || petitioner.dept || petitioner.branch || '-';
+  const dept = formatDepartmentAbbrev(petitioner.department || petitioner.dept || petitioner.branch || '-');
   const phone = petitioner.phone || petitioner.contactNo || petitioner.mobile || '-';
   const email = petitioner.email || '-';
   const petitionGroup =
@@ -60,6 +60,7 @@ export function buildOfficialClaimPdfDoc({ petitioner, summary, existingClaim, b
 
   // Student Dossier (2-column grid)
   y += 7;
+  const isTfw = Boolean(summary?.isTfw ?? existingClaim?.isTfw);
   const col2X = margin + contentW / 2 + 2;
   const rows = [
     ['Name:', studentName, 'Department:', dept],
@@ -67,7 +68,7 @@ export function buildOfficialClaimPdfDoc({ petitioner, summary, existingClaim, b
     ['Email:', email, 'Phone:', String(phone)],
     [
       'Fee Stream:',
-      STREAM_GROUPS[summary.branchGroup]?.label || summary.branchGroup,
+      `${STREAM_GROUPS[summary.branchGroup]?.label || summary.branchGroup}${isTfw ? ' (TFW)' : ''}`,
       'Petition / Group:',
       `${petitionGroup}${caseSerial !== '-' ? ` (#${caseSerial})` : ''}`,
     ],

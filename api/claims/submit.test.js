@@ -125,6 +125,38 @@ describe('POST /api/claims/submit', () => {
     await submitHandler(req, res);
     expect(res.statusCode).toBe(409);
   });
+
+  it('computes and stores TFW refund summary from Firestore "TFW Status": "Yes"', async () => {
+    mockLoadPetitionerByUid.mockResolvedValue({
+      name: 'Student Four',
+      department: 'ECE',
+      'TFW Status': 'Yes',
+      collections: {},
+    });
+    mockCreate.mockResolvedValue({});
+    const req = {
+      method: 'POST',
+      body: {
+        bankDetails: VALID_BANK,
+        semesterInputs: [
+          { sem: 2, status: 'PAID_REVISED', actualPaid: 11525, finePaid: 0, arrearPaid: 0 },
+          { sem: 3, status: 'PAID_ORIGINAL', actualPaid: 2450, finePaid: 0, arrearPaid: 0 },
+          { sem: 4, status: 'PAID_ORIGINAL', actualPaid: 2450, finePaid: 5000, arrearPaid: 0 },
+          { sem: 5, status: 'PAID_ORIGINAL', actualPaid: 4450, finePaid: 2000, arrearPaid: 0 },
+          { sem: 6, status: 'PAID_REVISED', actualPaid: 11525, finePaid: 0, arrearPaid: 0 },
+          { sem: 7, status: 'NOT_PAID', actualPaid: 0, finePaid: 0, arrearPaid: 0 },
+          { sem: 8, status: 'NOT_PAID', actualPaid: 0, finePaid: 0, arrearPaid: 0 },
+        ],
+      },
+    };
+    const res = createRes();
+    await submitHandler(req, res);
+    expect(res.statusCode).toBe(200);
+    expect(res.body.claim.isTfw).toBe(true);
+    expect(res.body.claim.grossRefundable).toBe(25150);
+    expect(res.body.claim.adjustedForSeventhSem).toBe(2450);
+    expect(res.body.claim.netCashRefundDue).toBe(22700);
+  });
 });
 
 describe('/api/admin/claims', () => {

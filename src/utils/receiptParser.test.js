@@ -129,4 +129,47 @@ Total 144,350.00
     expect(parsed.finePaid).toBe(0);
     expect(parsed.status).toBe(PAYMENT_STATUS.PAID_REVISED);
   });
+
+  it('auto-detects TFW receipts (no tuition fee) and marks Development Fee semesters as PAID_REVISED', () => {
+    const TFW_SEM2_DEV = `
+MONEY RECEIPT
+DR.B.C.ROY ENGINEERING COLLEGE, DURGAPUR
+Receipt No JRN-31012024-11 Date 31/01/2024
+Student Name STUDENT FOUR Roll Number 2300004
+Semester 2nd Semester
+University Roll 7000000004
+PARTICULARS AMOUNT SEMESTER
+DEVELOPMENT 9,075.00 01/01/2024 - 30/06/2024
+EXAMINATION FEES OF MAKAUT 1,200.00 01/01/2024 - 30/06/2024
+LIBRARY FEES 750.00 01/01/2024 - 30/06/2024
+STUDENT WELFARE FUND 500.00 01/01/2024 - 30/06/2024
+Total 11,525.00
+`;
+    const TFW_SEM5_FINE = `
+MONEY RECEIPT
+DR.B.C.ROY ENGINEERING COLLEGE, DURGAPUR
+Receipt No JRN-20112025-43 Date 20/11/2025
+Student Name STUDENT FOUR Roll Number 2300004
+Semester 5th Semester
+PARTICULARS AMOUNT SEMESTER
+EXAMINATION FEES OF MAKAUT 1,200.00 01/07/2025 - 31/12/2025
+FINE 2,000.00 ONE TIME
+LIBRARY FEES 750.00 01/07/2025 - 31/12/2025
+PROFESSIONAL TRAINING FEES 2,000.00 01/07/2025 - 31/12/2025
+STUDENT WELFARE FUND 500.00 01/07/2025 - 31/12/2025
+Total 6,450.00
+`;
+    const parsed2 = parseBcrecReceipt(TFW_SEM2_DEV, 'GROUP_A');
+    expect(parsed2.isTfw).toBe(true);
+    expect(parsed2.sem).toBe(2);
+    expect(parsed2.academicPaid).toBe(11525);
+    expect(parsed2.status).toBe(PAYMENT_STATUS.PAID_REVISED);
+
+    const parsed5 = parseBcrecReceipt(TFW_SEM5_FINE, 'GROUP_A');
+    expect(parsed5.isTfw).toBe(true);
+    expect(parsed5.sem).toBe(5);
+    expect(parsed5.academicPaid).toBe(4450);
+    expect(parsed5.finePaid).toBe(2000);
+    expect(parsed5.status).toBe(PAYMENT_STATUS.PAID_ORIGINAL);
+  });
 });
