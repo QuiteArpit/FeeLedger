@@ -1,5 +1,5 @@
 import { calculateRefundSummary, computeEditDiff, mapDeptToStreamGroup } from '../../src/constants/feeTables.js';
-import { evaluatePetitionerEligibility } from '../../src/services/vakalatnamaService.js';
+import { evaluatePetitionerEligibility } from '../../src/constants/eligibility.js';
 import {
   getAdminServices,
   loadPetitionerByUid,
