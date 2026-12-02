@@ -114,6 +114,33 @@ describe('POST /api/claims/submit', () => {
     expect(res.body.error).toMatch(/reason for editing/i);
   });
 
+  it('allows unedited PDF-verified amounts that exceed master revisedFee without editReason', async () => {
+    mockLoadPetitionerByUid.mockResolvedValue({
+      name: 'Test',
+      department: 'CSE',
+      collections: {},
+    });
+    mockCreate.mockResolvedValue({});
+    const req = {
+      method: 'POST',
+      body: {
+        bankDetails: VALID_BANK,
+        wasEdited: false,
+        editReason: '',
+        verifiedReceipts: {
+          6: { status: 'PAID_REVISED', academicPaid: 74025, finePaid: 0, arrearPaid: 0 },
+        },
+        semesterInputs: [
+          { sem: 6, status: 'PAID_REVISED', actualPaid: 74025, finePaid: 0, arrearPaid: 0 },
+        ],
+      },
+    };
+    const res = createRes();
+    await submitHandler(req, res);
+    expect(res.statusCode).toBe(200);
+    expect(res.body.claim.wasEdited).toBe(false);
+  });
+
   it('returns 409 on ALREADY_EXISTS from atomic create()', async () => {
     mockLoadPetitionerByUid.mockResolvedValue({
       name: 'Test',

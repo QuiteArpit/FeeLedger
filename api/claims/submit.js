@@ -115,8 +115,10 @@ export default async function handler(req, res) {
     const bankDetails = validateBankDetails(rawBank);
     const summary = calculateRefundSummary(branchGroup, semesterInputs, { isTfw });
     const editDiff = computeEditDiff(summary.breakdown, verifiedReceipts);
-    const exceedsMasterRevised = summary.breakdown.some((r) => r.actualPaid > r.revisedFee);
-    const actuallyEdited = editDiff.list.length > 0 || exceedsMasterRevised || Boolean(wasEdited);
+    const exceedsUnverifiedRevised = summary.breakdown.some(
+      (r) => !verifiedReceipts?.[r.sem] && r.actualPaid > r.revisedFee
+    );
+    const actuallyEdited = editDiff.list.length > 0 || exceedsUnverifiedRevised || Boolean(wasEdited);
 
     if (actuallyEdited && !String(editReason || '').trim()) {
       return res.status(400).json({ error: 'Please provide a reason for editing the parsed amounts.' });
