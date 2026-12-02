@@ -129,7 +129,15 @@ export function isFounderUser(userRecord, decodedToken) {
 }
 
 export async function findWhitelistEntry(db, { uid, docId, email } = {}) {
-  const col = db.collection('fee_refund_whitelist');
+  return findOverrideEntry(db, 'fee_refund_whitelist', { uid, docId, email });
+}
+
+export async function findReceiptBypassEntry(db, { uid, docId, email } = {}) {
+  return findOverrideEntry(db, 'fee_refund_receipt_bypass', { uid, docId, email });
+}
+
+async function findOverrideEntry(db, collectionName, { uid, docId, email } = {}) {
+  const col = db.collection(collectionName);
   if (uid) {
     const byUid = await col.doc(String(uid)).get().catch(() => null);
     if (byUid && byUid.exists) return { id: byUid.id, ...byUid.data() };

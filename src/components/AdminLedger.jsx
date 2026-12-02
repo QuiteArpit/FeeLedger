@@ -5,6 +5,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Download,
+  FileCheck2,
   FileDown,
   Landmark,
   Layers,
@@ -116,6 +117,18 @@ export function AdminLedger({ isFounder = false }) {
   const [defaulters, setDefaulters] = useState([]);
   const [whitelistEntries, setWhitelistEntries] = useState([]);
   const [selectedDefaulterIds, setSelectedDefaulterIds] = useState([]);
+
+  // Admin & Founder Receipt Bypass state
+  const [showBypassModal, setShowBypassModal] = useState(false);
+  const [bpLoading, setBpLoading] = useState(false);
+  const [bpSaving, setBpSaving] = useState(false);
+  const [bpError, setBpError] = useState('');
+  const [bpTab, setBpTab] = useState('ADD'); // 'ADD' | 'LIST'
+  const [bpSearch, setBpSearch] = useState('');
+  const [bpReason, setBpReason] = useState('');
+  const [bpPetitioners, setBpPetitioners] = useState([]);
+  const [bpEntries, setBpEntries] = useState([]);
+  const [selectedBpIds, setSelectedBpIds] = useState([]);
 
   const fetchClaims = async () => {
     setLoading(true);
@@ -357,6 +370,84 @@ export function AdminLedger({ isFounder = false }) {
     }
   };
 
+  const openBypassModal = async () => {
+    setShowBypassModal(true);
+    setBpError('');
+    setBpLoading(true);
+    try {
+      const data = await apiFetch('/api/admin/receipt-bypass?includePetitioners=1');
+      setBpEntries(data.bypassList || []);
+      setBpPetitioners(data.petitioners || []);
+    } catch (err) {
+      setBpError(err.message);
+    } finally {
+      setBpLoading(false);
+    }
+  };
+
+  const filteredBpPetitioners = useMemo(() => {
+    const q = bpSearch.trim().toLowerCase();
+    return bpPetitioners.filter((p) => {
+      if (p.alreadyBypassed) return false;
+      if (!q) return true;
+      return (
+        String(p.name || '').toLowerCase().includes(q) ||
+        String(p.collegeRoll || '').toLowerCase().includes(q) ||
+        String(p.universityRoll || '').toLowerCase().includes(q) ||
+        String(p.email || '').toLowerCase().includes(q) ||
+        String(p.department || '').toLowerCase().includes(q) ||
+        String(p.petitionGroup || '').toLowerCase().includes(q)
+      );
+    });
+  }, [bpPetitioners, bpSearch]);
+
+  const toggleBpSelect = (id) => {
+    setSelectedBpIds((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+    );
+  };
+
+  const handleAddBypassSelected = async () => {
+    const chosen = filteredBpPetitioners.filter((p) => selectedBpIds.includes(p.id));
+    if (chosen.length === 0 || bpSaving) return;
+    setBpSaving(true);
+    setBpError('');
+    try {
+      await apiFetch('/api/admin/receipt-bypass', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ petitioners: chosen, reason: bpReason.trim() }),
+      });
+      setSelectedBpIds([]);
+      setBpReason('');
+      const refreshed = await apiFetch('/api/admin/receipt-bypass?includePetitioners=1');
+      setBpEntries(refreshed.bypassList || []);
+      setBpPetitioners(refreshed.petitioners || []);
+      setBpTab('LIST');
+    } catch (err) {
+      setBpError(err.message);
+    } finally {
+      setBpSaving(false);
+    }
+  };
+
+  const handleRemoveBypass = async (id, name) => {
+    if (!window.confirm(`Remove ${name || id} from the receipt bypass list?`)) return;
+    setBpError('');
+    try {
+      await apiFetch('/api/admin/receipt-bypass', {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id }),
+      });
+      const refreshed = await apiFetch('/api/admin/receipt-bypass?includePetitioners=1');
+      setBpEntries(refreshed.bypassList || []);
+      setBpPetitioners(refreshed.petitioners || []);
+    } catch (err) {
+      setBpError(err.message);
+    }
+  };
+
   const toggleCsvKey = (key) => {
     setSelectedCsvKeys((prev) =>
       prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key]
@@ -521,6 +612,13 @@ export function AdminLedger({ isFounder = false }) {
                 <Layers className="w-3.5 h-3.5" /> Dept / TFW
               </button>
             </div>
+            <button
+              type="button"
+              onClick={openBypassModal}
+              className="btn-press px-3 py-2 rounded-lg border border-amber-500/40 bg-amber-500/10 text-amber-600 dark:text-amber-300 hover:bg-amber-500/20 text-xs font-semibold inline-flex items-center gap-1.5"
+            >
+              <FileCheck2 className="w-3.5 h-3.5" /> Receipt Bypass
+            </button>
             {isFounder && (
               <button
                 type="button"
@@ -850,6 +948,187 @@ export function AdminLedger({ isFounder = false }) {
           )}
         </div>
       )}
+
+      {/* Admin & Founder Receipt Bypass Modal */}
+      {showBypassModal &&
+        createPortal(
+          <div
+            onClick={() => setShowBypassModal(false)}
+            className="no-print fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 pb-[calc(1rem+env(safe-area-inset-bottom,0px))]"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="modal-enter max-w-3xl w-full max-h-[90dvh] overflow-y-auto overscroll-contain bg-white dark:bg-[#0c101a] border border-slate-200 dark:border-slate-800 rounded-xl p-5 sm:p-6 shadow-2xl space-y-4"
+            >
+              <div className="flex items-start justify-between gap-4 border-b border-slate-200 dark:border-slate-800 pb-3">
+                <div>
+                  <h3 className="text-base font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
+                    <FileCheck2 className="w-4 h-4 text-amber-500" />
+                    <span>Missing Receipt Bypass</span>
+                  </h3>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                    Allow selected petitioners to upload the receipts they have and manually fill the remaining mandatory semester(s).
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowBypassModal(false)}
+                  aria-label="Close receipt bypass modal"
+                  className="btn-press p-1.5 rounded-lg border border-slate-200 dark:border-slate-800 text-slate-500 hover:text-slate-900 dark:hover:text-white"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="flex items-center gap-2 border-b border-slate-200 dark:border-slate-800 pb-2 text-xs font-semibold">
+                <button
+                  type="button"
+                  onClick={() => setBpTab('ADD')}
+                  className={`px-3 py-1.5 rounded-lg inline-flex items-center gap-1.5 ${
+                    bpTab === 'ADD'
+                      ? 'bg-saffron-500 text-white'
+                      : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  <UserPlus className="w-3.5 h-3.5" /> Search &amp; Add ({filteredBpPetitioners.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setBpTab('LIST')}
+                  className={`px-3 py-1.5 rounded-lg inline-flex items-center gap-1.5 ${
+                    bpTab === 'LIST'
+                      ? 'bg-saffron-500 text-white'
+                      : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  <FileCheck2 className="w-3.5 h-3.5" /> Bypassed ({bpEntries.length})
+                </button>
+              </div>
+
+              {bpError && (
+                <div className="p-3 rounded-xl bg-red-500/10 border border-red-500/30 text-red-500 text-xs">
+                  {bpError}
+                </div>
+              )}
+
+              {bpLoading ? (
+                <div className="py-10 text-center text-xs text-slate-500 flex items-center justify-center gap-2">
+                  <Loader2 className="w-4 h-4 animate-spin" /> Loading petitioners from registry...
+                </div>
+              ) : bpTab === 'ADD' ? (
+                <div className="space-y-3">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div className="relative flex-1 min-w-[200px]">
+                      <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                      <input
+                        type="text"
+                        value={bpSearch}
+                        onChange={(e) => setBpSearch(e.target.value)}
+                        placeholder="Search petitioner by name, roll no, email, branch..."
+                        className="w-full pl-9 pr-3 py-2 rounded-xl bg-white dark:bg-navy-900 border border-slate-300 dark:border-slate-700 text-xs sm:text-sm"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="border border-slate-200 dark:border-slate-800 rounded-xl max-h-72 overflow-y-auto divide-y divide-slate-200 dark:divide-slate-800">
+                    {filteredBpPetitioners.length === 0 ? (
+                      <div className="p-6 text-center text-xs text-slate-500">
+                        No matching petitioners found.
+                      </div>
+                    ) : (
+                      filteredBpPetitioners.slice(0, 100).map((p) => {
+                        const checked = selectedBpIds.includes(p.id);
+                        return (
+                          <label
+                            key={p.id}
+                            className={`flex items-center justify-between gap-3 px-3.5 py-2.5 text-xs cursor-pointer hover:bg-slate-50 dark:hover:bg-white/[0.03] ${
+                              checked ? 'bg-amber-500/5' : ''
+                            }`}
+                          >
+                            <div className="flex items-center gap-3 min-w-0">
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={() => toggleBpSelect(p.id)}
+                                className="rounded border-slate-300 dark:border-slate-700 text-saffron-500 focus:ring-saffron-500"
+                              />
+                              <div className="min-w-0">
+                                <div className="font-semibold text-slate-900 dark:text-white truncate">
+                                  {p.name}
+                                </div>
+                                <div className="text-[11px] text-slate-500 truncate">
+                                  {p.collegeRoll || p.universityRoll || '-'} · {p.email || '-'} ·{' '}
+                                  {formatDepartmentAbbrev(p.department || '-')}
+                                  {p.petitionGroup ? ` · ${p.petitionGroup}` : ''}
+                                </div>
+                              </div>
+                            </div>
+                          </label>
+                        );
+                      })
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
+                    <input
+                      type="text"
+                      value={bpReason}
+                      onChange={(e) => setBpReason(e.target.value)}
+                      placeholder="Reason / note (e.g. 4th sem paid twice, adjusted in 5th sem)"
+                      className="flex-1 min-w-[200px] px-3 py-2 rounded-xl bg-white dark:bg-navy-900 border border-slate-300 dark:border-slate-700 text-xs"
+                    />
+                    <button
+                      type="button"
+                      disabled={selectedBpIds.length === 0 || bpSaving}
+                      onClick={handleAddBypassSelected}
+                      className="btn-press px-4 py-2 rounded-lg bg-saffron-500 hover:bg-saffron-600 text-white text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed"
+                    >
+                      {bpSaving ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <UserPlus className="w-3.5 h-3.5" />
+                      )}
+                      Allow Bypass ({selectedBpIds.length})
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="border border-slate-200 dark:border-slate-800 rounded-xl max-h-80 overflow-y-auto divide-y divide-slate-200 dark:divide-slate-800">
+                  {bpEntries.length === 0 ? (
+                    <div className="p-6 text-center text-xs text-slate-500">
+                      No petitioners are currently on the receipt bypass list.
+                    </div>
+                  ) : (
+                    bpEntries.map((b) => (
+                      <div
+                        key={b.id}
+                        className="flex items-center justify-between gap-3 px-3.5 py-2.5 text-xs"
+                      >
+                        <div className="min-w-0">
+                          <div className="font-semibold text-slate-900 dark:text-white truncate">
+                            {b.name}
+                          </div>
+                          <div className="text-[11px] text-slate-500 truncate">
+                            {b.collegeRoll || b.universityRoll || '-'} · {b.email || '-'}
+                            {b.reason ? ` · Note: ${b.reason}` : ''}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveBypass(b.id, b.name)}
+                          className="px-2.5 py-1 rounded-lg border border-red-500/30 text-red-500 hover:bg-red-500/10 text-[11px] font-semibold shrink-0"
+                        >
+                          Remove
+                        </button>
+                      </div>
+                    ))
+                  )}
+                </div>
+              )}
+            </div>
+          </div>,
+          document.body
+        )}
 
       {/* Founder-Only Defaulter Whitelist Modal */}
       {isFounder &&

@@ -1,4 +1,5 @@
 import {
+  findReceiptBypassEntry,
   findWhitelistEntry,
   getAdminServices,
   loadPetitionerByUid,
@@ -20,15 +21,19 @@ export default async function handler(req, res) {
       decoded.email ||
       '';
 
-    const entry = await findWhitelistEntry(db, {
-      uid: decoded.uid,
-      docId: userRecord?.id,
-      email,
-    });
+    const lookup = { uid: decoded.uid, docId: userRecord?.id, email };
+    const [entry, bypassEntry] = await Promise.all([
+      findWhitelistEntry(db, lookup),
+      typeof findReceiptBypassEntry === 'function' ? findReceiptBypassEntry(db, lookup) : null,
+    ]);
 
     return res.status(200).json({
       whitelisted: Boolean(entry),
       entry: entry ? { reason: entry.reason || '', whitelistedAt: entry.whitelistedAt || '' } : null,
+      receiptBypass: Boolean(bypassEntry),
+      receiptBypassEntry: bypassEntry
+        ? { reason: bypassEntry.reason || '', addedAt: bypassEntry.addedAt || '' }
+        : null,
     });
   } catch (err) {
     return res.status(401).json({ error: err.message || 'Unauthorized' });

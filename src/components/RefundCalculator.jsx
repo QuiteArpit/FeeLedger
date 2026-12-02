@@ -31,7 +31,14 @@ import { extractLinesFromPdfFile, parseBcrecReceipt } from '../utils/receiptPars
 const inr = (n) => `₹${Number(n || 0).toLocaleString('en-IN')}`;
 const REQUIRED_SEMS = [2, 3, 4, 5, 6];
 
-export function RefundCalculator({ petitioner, eligibility, existingClaim, onClaimSaved }) {
+export function RefundCalculator({
+  petitioner,
+  eligibility,
+  existingClaim,
+  onClaimSaved,
+  receiptBypass = false,
+  receiptBypassReason = '',
+}) {
   const isLocked = Boolean(existingClaim);
 
   const detectedGroup = useMemo(
@@ -71,8 +78,10 @@ export function RefundCalculator({ petitioner, eligibility, existingClaim, onCla
     () => existingClaim?.verifiedReceipts || {}
   );
 
-  // Edit-after-parse gate
+  // Edit-after-parse & receipt-bypass state
   const [isEditing, setIsEditing] = useState(false);
+  const [bypassContinued, setBypassContinued] = useState(false);
+  const [manualFilledSems, setManualFilledSems] = useState({});
   const [showEditModal, setShowEditModal] = useState(false);
   const [editReason, setEditReason] = useState(existingClaim?.editReason || '');
 
@@ -98,10 +107,16 @@ export function RefundCalculator({ petitioner, eligibility, existingClaim, onCla
     () => REQUIRED_SEMS.every((s) => Boolean(verifiedSems[s])),
     [verifiedSems]
   );
+  const missingRequiredSems = useMemo(
+    () => REQUIRED_SEMS.filter((s) => !verifiedSems[s]),
+    [verifiedSems]
+  );
   const requiredVerifiedCount = useMemo(
     () => REQUIRED_SEMS.filter((s) => Boolean(verifiedSems[s])).length,
     [verifiedSems]
   );
+  const showLedger = isLocked || allRequiredParsed || (receiptBypass && bypassContinued);
+  const needsBypassReason = receiptBypass && missingRequiredSems.length > 0;
 
   useEffect(() => {
     if (allRequiredParsed && !prevAllParsedRef.current && !isLocked) {
@@ -122,6 +137,15 @@ export function RefundCalculator({ petitioner, eligibility, existingClaim, onCla
     [summary.breakdown, verifiedSems]
   );
   const hasActualEdits = editDiff.list.length > 0;
+  const requiresReason = hasActualEdits || needsBypassReason;
+
+  const handleContinueBypass = () => {
+    setBypassContinued(true);
+    setIsEditing(true);
+    setTimeout(() => {
+      ledgerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 100);
+  };
 
   const handleResetToParsed = () => {
     const defaults = buildDefaultSemesterInputs(branchGroup, { isTfw });
@@ -145,6 +169,7 @@ export function RefundCalculator({ petitioner, eligibility, existingClaim, onCla
 
   const updateRow = (sem, patch) => {
     const fees = getSemesterFees(branchGroup, isTfw);
+    setManualFilledSems((prev) => ({ ...prev, [sem]: true }));
     setInputs((prev) =>
       prev.map((row) => {
         if (row.sem !== sem) return row;
@@ -239,8 +264,23 @@ export function RefundCalculator({ petitioner, eligibility, existingClaim, onCla
     e.preventDefault();
     setSubmitError('');
 
-    if (hasActualEdits && !editReason.trim()) {
-      setSubmitError('Please state the reason for editing the auto-parsed amounts.');
+    if (receiptBypass && missingRequiredSems.length > 0) {
+      const unfilled = missingRequiredSems.filter((s) => !manualFilledSems[s]);
+      if (unfilled.length > 0) {
+        const labels = unfilled.map((s) => `${s}${s === 2 ? 'nd' : s === 3 ? 'rd' : 'th'} Sem`);
+        setSubmitError(
+          `Please manually enter or confirm the remaining mandatory semester(s): ${labels.join(', ')}.`
+        );
+        return;
+      }
+    }
+
+    if (requiresReason && !editReason.trim()) {
+      setSubmitError(
+        needsBypassReason
+          ? 'Please state the reason for the missing receipt(s) and manual entry.'
+          : 'Please state the reason for editing the auto-parsed amounts.'
+      );
       return;
     }
     const acct = bank.accountNumber.replace(/\s+/g, '');
@@ -284,8 +324,8 @@ export function RefundCalculator({ petitioner, eligibility, existingClaim, onCla
           isTfw,
           semesterInputs: inputs,
           bankDetails: { ...bank, accountNumber: acct, confirmAccountNumber: confirmAcct, ifsc },
-          wasEdited: hasActualEdits,
-          editReason: hasActualEdits ? editReason.trim() : '',
+          wasEdited: requiresReason,
+          editReason: requiresReason ? editReason.trim() : '',
           verifiedReceipts: verifiedSems,
         }),
       });
@@ -515,6 +555,30 @@ export function RefundCalculator({ petitioner, eligibility, existingClaim, onCla
                   );
                 })}
               </div>
+
+              {receiptBypass && (
+                <div className="mt-3 p-3.5 rounded-xl border border-indigo-500/35 bg-indigo-500/[0.07] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="text-xs text-slate-700 dark:text-slate-200">
+                    <div className="font-bold text-indigo-700 dark:text-indigo-300">
+                      Receipt Bypass Enabled
+                    </div>
+                    <p className="text-slate-600 dark:text-slate-300 mt-0.5">
+                      Upload whichever PDF receipts you have to auto-parse them, then click{' '}
+                      <strong>Continue to Fill Rest Manually</strong> to enter the remaining mandatory semester(s).
+                      {receiptBypassReason ? ` (${receiptBypassReason})` : ''}
+                    </p>
+                  </div>
+                  {!bypassContinued && (
+                    <button
+                      type="button"
+                      onClick={handleContinueBypass}
+                      className="btn-press px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold shrink-0"
+                    >
+                      Continue to Fill Rest Manually
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
           )}
 
@@ -543,8 +607,8 @@ export function RefundCalculator({ petitioner, eligibility, existingClaim, onCla
         </div>
       )}
 
-      {/* Fee Ledger + Summary + Bank Form (Shown only when Sems 2-6 are verified OR already submitted) */}
-      {(isLocked || allRequiredParsed) && (
+      {/* Fee Ledger + Summary + Bank Form (Shown when Sems 2-6 are verified, already submitted, or receipt-bypassed) */}
+      {showLedger && (
         <form data-enter onSubmit={handleSubmit} className="space-y-6">
           {/* Semester-Wise Ledger Table */}
           <div
@@ -609,8 +673,11 @@ export function RefundCalculator({ petitioner, eligibility, existingClaim, onCla
                     const rowDisabled = isLocked || !isEditing;
                     const changedFields = editDiff.bySem[row.sem] || [];
                     const isRowEdited = changedFields.length > 0;
+                    const isMissingMandatory =
+                      receiptBypass && REQUIRED_SEMS.includes(row.sem) && !verifiedSems[row.sem];
+                    const isManualConfirmed = Boolean(manualFilledSems[row.sem]);
                     const fieldRing = (field) =>
-                      changedFields.includes(field)
+                      changedFields.includes(field) || (isMissingMandatory && !isManualConfirmed)
                         ? 'border-amber-500 bg-amber-500/10'
                         : 'border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#07080d]';
 
@@ -625,6 +692,17 @@ export function RefundCalculator({ petitioner, eligibility, existingClaim, onCla
                                 className="no-print inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-bold bg-amber-500/20 text-amber-600 dark:text-amber-400"
                               >
                                 EDITED
+                              </span>
+                            ) : isMissingMandatory ? (
+                              <span
+                                title="No PDF uploaded — fill or confirm manually"
+                                className={`no-print inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                                  isManualConfirmed
+                                    ? 'bg-indigo-500/15 text-indigo-600 dark:text-indigo-300'
+                                    : 'bg-amber-500/20 text-amber-600 dark:text-amber-400'
+                                }`}
+                              >
+                                {isManualConfirmed ? 'MANUAL' : 'MANUAL REQUIRED'}
                               </span>
                             ) : (
                               verifiedSems[row.sem] && (
@@ -714,18 +792,25 @@ export function RefundCalculator({ petitioner, eligibility, existingClaim, onCla
           </table>
             </div>
 
-            {(hasActualEdits || existingClaim?.editReason) && (
+            {(requiresReason || existingClaim?.editReason) && (
               <div className="p-4 border-t border-slate-200 dark:border-slate-800 bg-amber-500/5">
                 <label className="block text-xs font-bold uppercase tracking-wider text-amber-700 dark:text-amber-400 mb-1.5">
-                  Reason for Editing Auto-Parsed Amounts {!isLocked && '*'}
+                  {needsBypassReason
+                    ? 'Reason for Missing Receipt(s) / Manual Entry'
+                    : 'Reason for Editing Auto-Parsed Amounts'}{' '}
+                  {!isLocked && '*'}
                 </label>
                 <textarea
                   rows={2}
-                  required={hasActualEdits && !isLocked}
+                  required={requiresReason && !isLocked}
                   disabled={isLocked}
                   value={editReason}
                   onChange={(e) => setEditReason(e.target.value)}
-                  placeholder="Explain the discrepancy in the parsed receipt figures (e.g., partial payment receipt, fine misclassified, etc.)..."
+                  placeholder={
+                    needsBypassReason
+                      ? 'Explain why receipt(s) are missing (e.g., 4th sem paid twice, adjusted in 5th sem)...'
+                      : 'Explain the discrepancy in the parsed receipt figures (e.g., partial payment receipt, fine misclassified, etc.)...'
+                  }
                   className="w-full px-3 py-2 rounded-xl bg-white dark:bg-[#07080d] border border-amber-500/40 text-sm text-slate-900 dark:text-white disabled:opacity-70"
                 />
               </div>

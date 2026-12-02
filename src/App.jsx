@@ -19,6 +19,7 @@ export default function App() {
   const [petitioner, setPetitioner] = useState(null);
   const [eligibility, setEligibility] = useState(null);
   const [existingClaim, setExistingClaim] = useState(null);
+  const [receiptBypass, setReceiptBypass] = useState({ bypassed: false, reason: '' });
   const [tab, setTab] = useState('calculator');
 
   const toggleTheme = () => {
@@ -42,6 +43,7 @@ export default function App() {
         setPetitioner(null);
         setEligibility(null);
         setExistingClaim(null);
+        setReceiptBypass({ bypassed: false, reason: '' });
         setAuthLoading(false);
         return;
       }
@@ -50,7 +52,9 @@ export default function App() {
         const profile = await loadPetitionerProfile(user);
         setPetitioner(profile);
         let evalResult = evaluatePetitionerEligibility(profile);
-        if (!evalResult.eligible) {
+        const claim = await fetchExistingClaim(user.uid);
+        let bypassInfo = { bypassed: false, reason: '' };
+        if (!evalResult.eligible || !claim) {
           try {
             const token = await user.getIdToken();
             const res = await fetch('/api/claims/whitelist-status', {
@@ -58,7 +62,7 @@ export default function App() {
             });
             if (res.ok) {
               const wl = await res.json();
-              if (wl.whitelisted) {
+              if (!evalResult.eligible && wl.whitelisted) {
                 evalResult = {
                   ...evalResult,
                   eligible: true,
@@ -66,13 +70,19 @@ export default function App() {
                   whitelistReason: wl.entry?.reason || '',
                 };
               }
+              if (wl.receiptBypass) {
+                bypassInfo = {
+                  bypassed: true,
+                  reason: wl.receiptBypassEntry?.reason || '',
+                };
+              }
             }
           } catch {
-            // keep ineligible if whitelist check fails
+            // keep defaults if status check fails
           }
         }
         setEligibility(evalResult);
-        const claim = await fetchExistingClaim(user.uid);
+        setReceiptBypass(bypassInfo);
         setExistingClaim(claim);
       } finally {
         setAuthLoading(false);
@@ -189,6 +199,8 @@ export default function App() {
                 petitioner={petitioner}
                 eligibility={eligibility}
                 existingClaim={existingClaim}
+                receiptBypass={receiptBypass.bypassed}
+                receiptBypassReason={receiptBypass.reason}
                 onClaimSaved={(claim) => setExistingClaim(claim)}
               />
             )}
