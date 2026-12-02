@@ -123,12 +123,7 @@ function allocateAcrossSemesters(startSem, endSem, academicPaid, finePaid, arrea
   });
 }
 
-/**
- * Parses a BCREC Money Receipt (single semester or combined "X to Y" semesters).
- * Separates Academic Fees, Hostel Charges (excluded), and Late Fines (100% refundable).
- */
-export function parseBcrecReceipt(input, branchGroup = 'GROUP_A', options = {}) {
-  const lines = Array.isArray(input) ? input : String(input || '').split(/\r?\n/);
+function parseSingleReceiptChunk(lines, branchGroup = 'GROUP_A', options = {}) {
   const fullText = lines.join('\n');
 
   if (!/MONEY RECEIPT/i.test(fullText) || !/B\.?\s*C\.?\s*ROY/i.test(fullText)) {
@@ -228,16 +223,139 @@ export function parseBcrecReceipt(input, branchGroup = 'GROUP_A', options = {}) 
     startSem,
     endSem,
     isCombined: endSem > startSem,
+    hasTuition,
     isTfw,
-    sem: allocations[0].sem,
-    academicPaid: allocations[0].academicPaid,
+    academicPaid: roundedAcademic,
     finePaid: roundedFine,
     arrearPaid: roundedArrear,
-    totalAcademicOnReceipt: roundedAcademic,
     hostelExcluded: Math.round(hostelExcluded),
     receiptTotal: Math.round(receiptTotal || academicPaid + arrearPaid + hostelExcluded + finePaid),
-    status: allocations[0].status,
     allocations,
     items,
+  };
+}
+
+/**
+ * Parses a BCREC Money Receipt PDF (single-page or multi-page/multi-receipt).
+ * Separates Academic Fees, Hostel Charges (excluded), and Late Fines (100% refundable),
+ * and tallies amounts across all receipt pages by semester.
+ */
+export function parseBcrecReceipt(input, branchGroup = 'GROUP_A', options = {}) {
+  const lines = Array.isArray(input) ? input : String(input || '').split(/\r?\n/);
+  const fullText = lines.join('\n');
+
+  if (!/MONEY RECEIPT/i.test(fullText) || !/B\.?\s*C\.?\s*ROY/i.test(fullText)) {
+    throw new Error('Not a valid Dr. B.C. Roy Engineering College Money Receipt.');
+  }
+
+  const receiptChunks = [];
+  let currentChunk = [];
+  for (const line of lines) {
+    if (/\bMONEY RECEIPT\b/i.test(line) && currentChunk.some((l) => l.trim().length > 0)) {
+      receiptChunks.push(currentChunk);
+      currentChunk = [line];
+    } else {
+      currentChunk.push(line);
+    }
+  }
+  if (currentChunk.some((l) => l.trim().length > 0)) {
+    receiptChunks.push(currentChunk);
+  }
+
+  const parsedChunks = receiptChunks.map((chunk) =>
+    parseSingleReceiptChunk(chunk, branchGroup, options)
+  );
+
+  if (parsedChunks.length === 1) {
+    const single = parsedChunks[0];
+    return {
+      receiptNo: single.receiptNo,
+      collegeRoll: single.collegeRoll,
+      universityRoll: single.universityRoll,
+      startSem: single.startSem,
+      endSem: single.endSem,
+      isCombined: single.isCombined,
+      receiptCount: 1,
+      isTfw: single.isTfw,
+      sem: single.allocations[0].sem,
+      academicPaid: single.allocations[0].academicPaid,
+      finePaid: single.finePaid,
+      arrearPaid: single.arrearPaid,
+      totalAcademicOnReceipt: single.academicPaid,
+      hostelExcluded: single.hostelExcluded,
+      receiptTotal: single.receiptTotal,
+      status: single.allocations[0].status,
+      allocations: single.allocations,
+      items: single.items,
+    };
+  }
+
+  const collegeRolls = [...new Set(parsedChunks.map((c) => c.collegeRoll).filter(Boolean))];
+  if (collegeRolls.length > 1) {
+    throw new Error(
+      `Multiple different College Roll Numbers found across receipt pages (${collegeRolls.join(', ')}).`
+    );
+  }
+
+  const totalAcademic = parsedChunks.reduce((s, c) => s + c.academicPaid, 0);
+  const anyTuition = parsedChunks.some((c) => c.hasTuition);
+  const effectiveIsTfw =
+    typeof options.isTfw === 'boolean' ? options.isTfw : totalAcademic > 0 && !anyTuition;
+
+  const bySem = new Map();
+  for (const chunk of parsedChunks) {
+    for (const alloc of chunk.allocations) {
+      const existing = bySem.get(alloc.sem) || {
+        sem: alloc.sem,
+        academicPaid: 0,
+        finePaid: 0,
+        arrearPaid: 0,
+      };
+      existing.academicPaid += alloc.academicPaid;
+      existing.finePaid += alloc.finePaid;
+      existing.arrearPaid += alloc.arrearPaid;
+      bySem.set(alloc.sem, existing);
+    }
+  }
+
+  const allocations = Array.from(bySem.values())
+    .sort((a, b) => a.sem - b.sem)
+    .map((entry) => {
+      const master = getMasterForSem(branchGroup, entry.sem, effectiveIsTfw);
+      const status =
+        entry.academicPaid <= master.original
+          ? PAYMENT_STATUS.PAID_ORIGINAL
+          : PAYMENT_STATUS.PAID_REVISED;
+      return {
+        sem: entry.sem,
+        status,
+        academicPaid: entry.academicPaid,
+        finePaid: entry.finePaid,
+        arrearPaid: entry.arrearPaid,
+      };
+    });
+
+  const receiptNos = [...new Set(parsedChunks.map((c) => c.receiptNo).filter(Boolean))];
+  const uniRolls = [...new Set(parsedChunks.map((c) => c.universityRoll).filter(Boolean))];
+
+  return {
+    receiptNo: receiptNos.join(', '),
+    collegeRoll: collegeRolls[0] || '',
+    universityRoll: uniRolls[0] || '',
+    startSem: Math.min(...parsedChunks.map((c) => c.startSem)),
+    endSem: Math.max(...parsedChunks.map((c) => c.endSem)),
+    isCombined: allocations.length > 1 || parsedChunks.some((c) => c.isCombined),
+    receiptCount: parsedChunks.length,
+    isTfw: effectiveIsTfw,
+    sem: allocations[0].sem,
+    academicPaid: allocations[0].academicPaid,
+    finePaid: parsedChunks.reduce((s, c) => s + c.finePaid, 0),
+    arrearPaid: parsedChunks.reduce((s, c) => s + c.arrearPaid, 0),
+    totalAcademicOnReceipt: totalAcademic,
+    hostelExcluded: parsedChunks.reduce((s, c) => s + c.hostelExcluded, 0),
+    receiptTotal: parsedChunks.reduce((s, c) => s + c.receiptTotal, 0),
+    status: allocations[0].status,
+    allocations,
+    items: parsedChunks.flatMap((c) => c.items),
   };
 }

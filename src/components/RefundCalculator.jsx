@@ -246,6 +246,7 @@ export function RefundCalculator({
             ? `Combined (${parsed.startSem} to ${parsed.endSem}) → ${semDesc}`
             : `${semDesc} Academic${parsed.isTfw ? ' (TFW)' : ''}`,
         ];
+        if (parsed.receiptCount > 1) parts.push(`${parsed.receiptCount} pages tallied`);
         if (parsed.finePaid > 0) parts.push(`${inr(parsed.finePaid)} Fine`);
         if (parsed.arrearPaid > 0) parts.push(`${inr(parsed.arrearPaid)} Arrear`);
         if (parsed.hostelExcluded > 0) parts.push(`${inr(parsed.hostelExcluded)} Hostel excluded`);

@@ -172,4 +172,42 @@ Total 6,450.00
     expect(parsed5.finePaid).toBe(2000);
     expect(parsed5.status).toBe(PAYMENT_STATUS.PAID_ORIGINAL);
   });
+
+  it('tallies multi-page PDFs containing multiple receipts for the same semester', () => {
+    const MULTI_PAGE_SEM7 = `
+MONEY RECEIPT
+DR.B.C.ROY ENGINEERING COLLEGE, DURGAPUR
+Receipt No JRN-18082026-8 Date 18/08/2026
+Student Name STUDENT FIVE Roll Number 2300005
+Semester 7th Semester
+PARTICULARS AMOUNT SEMESTER
+DEVELOPMENT 8,250.00 01/07/2026 - 31/12/2026
+EXAMINATION FEES OF MAKAUT 1,200.00 01/07/2026 - 31/12/2026
+FINE 500.00 ONE TIME
+HOSTEL MESS CHARGE 30,000.00 01/07/2026 - 31/12/2026
+HOSTEL SEAT RENT 30,000.00 01/07/2026 - 31/12/2026
+LIBRARY FEES 750.00 01/07/2026 - 31/12/2026
+STUDENT WELFARE FUND 500.00 01/07/2026 - 31/12/2026
+TUITION FEES 55,000.00 01/07/2026 - 31/12/2026
+Total 126,200.00
+MONEY RECEIPT
+DR.B.C.ROY ENGINEERING COLLEGE, DURGAPUR
+Receipt No JRN-21092026-2 Date 21/09/2026
+Student Name STUDENT FIVE Roll Number 2300005
+Semester 7th Semester
+PARTICULARS AMOUNT SEMESTER
+DEVELOPMENT 825.00 01/07/2026 - 31/12/2026
+HOSTEL MESS CHARGE 3,000.00 01/07/2026 - 31/12/2026
+TUITION FEES 5,500.00 01/07/2026 - 31/12/2026
+Total 9,325.00
+`;
+    const parsed = parseBcrecReceipt(MULTI_PAGE_SEM7, 'GROUP_A');
+    expect(parsed.receiptCount).toBe(2);
+    expect(parsed.sem).toBe(7);
+    expect(parsed.academicPaid).toBe(72025);
+    expect(parsed.finePaid).toBe(500);
+    expect(parsed.hostelExcluded).toBe(63000);
+    expect(parsed.status).toBe(PAYMENT_STATUS.PAID_REVISED);
+    expect(parsed.receiptNo).toBe('JRN-18082026-8, JRN-21092026-2');
+  });
 });
