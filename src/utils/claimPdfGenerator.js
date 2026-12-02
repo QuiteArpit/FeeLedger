@@ -226,41 +226,56 @@ export function buildOfficialClaimPdfDoc({ petitioner, summary, existingClaim, b
     y += 7;
   }
 
-  // Bank Details Box
+  // Bank Details Box (dynamic height & wrapped values so long bank/branch names never clip or overflow)
+  const bankData = existingClaim?.bankDetails || bank || {};
+  doc.setFontSize(8.5);
+  const leftValX = margin + 33;
+  const rightValX = col2X + 24;
+  const leftValMaxW = col2X - leftValX - 3;
+  const rightValMaxW = pageW - margin - 4 - rightValX;
+  const lineStep = 4.0;
+
+  const bRows = [
+    ['Account Holder:', bankData.accountName || '-', 'Account Type:', bankData.accountType || '-'],
+    ['Account Number:', bankData.accountNumber || '-', 'IFSC Code:', bankData.ifsc || '-'],
+    ['Bank Name:', bankData.bankName || '-', 'Branch:', bankData.branch || '-'],
+  ].map(([bl1, bv1, bl2, bv2]) => {
+    doc.setFont('helvetica', 'bold');
+    const lines1 = doc.splitTextToSize(String(bv1), leftValMaxW);
+    const lines2 = doc.splitTextToSize(String(bv2), rightValMaxW);
+    const rowH = Math.max(lines1.length, lines2.length) * lineStep + 1.5;
+    return { bl1, lines1, bl2, lines2, rowH };
+  });
+
+  const bankBoxH = 11.5 + bRows.reduce((s, r) => s + r.rowH, 0) + 1.5;
   doc.setDrawColor(80, 80, 80);
   doc.setLineWidth(0.3);
-  doc.rect(margin, y, contentW, 26, 'S');
+  doc.rect(margin, y, contentW, bankBoxH, 'S');
   doc.setFontSize(9);
   doc.setFont('helvetica', 'bold');
   doc.setTextColor(0, 0, 0);
   doc.text('BANK ACCOUNT DETAILS FOR REFUND DISBURSEMENT', margin + 4, y + 6);
 
-  const bankData = existingClaim?.bankDetails || bank || {};
   doc.setFontSize(8.5);
-  const bRows = [
-    ['Account Holder:', bankData.accountName || '-', 'Account Type:', bankData.accountType || '-'],
-    ['Account Number:', bankData.accountNumber || '-', 'IFSC Code:', bankData.ifsc || '-'],
-    ['Bank Name:', bankData.bankName || '-', 'Branch:', bankData.branch || '-'],
-  ];
   let by = y + 12;
-  for (const [bl1, bv1, bl2, bv2] of bRows) {
+  for (const { bl1, lines1, bl2, lines2, rowH } of bRows) {
     doc.setFont('helvetica', 'normal');
     doc.setTextColor(60, 60, 60);
     doc.text(bl1, margin + 4, by);
     doc.setFont('helvetica', 'bold');
     doc.setTextColor(0, 0, 0);
-    doc.text(String(bv1).slice(0, 38), margin + 33, by);
+    doc.text(lines1, leftValX, by);
 
     doc.setFont('helvetica', 'normal');
     doc.setTextColor(60, 60, 60);
     doc.text(bl2, col2X, by);
     doc.setFont('helvetica', 'bold');
     doc.setTextColor(0, 0, 0);
-    doc.text(String(bv2).slice(0, 38), col2X + 28, by);
-    by += 5.2;
+    doc.text(lines2, rightValX, by);
+    by += rowH;
   }
 
-  y += 34;
+  y += bankBoxH + 6;
 
   // Declaration
   doc.setFont('helvetica', 'normal');
