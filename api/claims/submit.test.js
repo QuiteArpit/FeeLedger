@@ -7,6 +7,7 @@ const mockVerifyBearerToken = vi.fn();
 const mockIsAdminUser = vi.fn();
 const mockIsFounderUser = vi.fn();
 const mockFindWhitelistEntry = vi.fn();
+const mockFindReceiptBypassEntry = vi.fn();
 const mockGetActiveUserCollections = vi.fn();
 
 vi.mock('../_lib/firebaseAdmin.js', () => ({
@@ -16,6 +17,7 @@ vi.mock('../_lib/firebaseAdmin.js', () => ({
   isAdminUser: (...args) => mockIsAdminUser(...args),
   isFounderUser: (...args) => mockIsFounderUser(...args),
   findWhitelistEntry: (...args) => mockFindWhitelistEntry(...args),
+  findReceiptBypassEntry: (...args) => mockFindReceiptBypassEntry(...args),
   getActiveUserCollections: (...args) => mockGetActiveUserCollections(...args),
 }));
 
@@ -273,5 +275,51 @@ describe('Defaulter Whitelist access & override', () => {
     const res = createRes();
     await whitelistHandler({ method: 'GET', query: {} }, res);
     expect(res.statusCode).toBe(403);
+  });
+
+  it('records receiptBypassOverride and requires reason when bypassed user has missing receipts', async () => {
+    mockVerifyBearerToken.mockResolvedValue({ uid: 'u_bp', email: 'bp@example.com' });
+    mockGetAdminServices.mockReturnValue({
+      db: { collection: () => ({ doc: () => ({ create: mockCreate }) }) },
+    });
+    mockLoadPetitionerByUid.mockResolvedValue({
+      id: 'u_bp',
+      name: 'Bypass User',
+      department: 'CSE',
+      collections: {},
+    });
+    mockFindReceiptBypassEntry.mockResolvedValue({ id: 'u_bp', reason: '4th paid twice' });
+    mockCreate.mockResolvedValue({});
+
+    const res400 = createRes();
+    await submitHandler(
+      {
+        method: 'POST',
+        body: {
+          bankDetails: VALID_BANK,
+          verifiedReceipts: { 2: { status: 'PAID_REVISED', academicPaid: 72025 } },
+          semesterInputs: [{ sem: 5, status: 'PAID_ORIGINAL', actualPaid: 50650 }],
+          editReason: '',
+        },
+      },
+      res400
+    );
+    expect(res400.statusCode).toBe(400);
+
+    const res200 = createRes();
+    await submitHandler(
+      {
+        method: 'POST',
+        body: {
+          bankDetails: VALID_BANK,
+          verifiedReceipts: { 2: { status: 'PAID_REVISED', academicPaid: 72025 } },
+          semesterInputs: [{ sem: 5, status: 'PAID_ORIGINAL', actualPaid: 50650 }],
+          editReason: '4th sem paid twice, adjusted in 5th sem',
+        },
+      },
+      res200
+    );
+    expect(res200.statusCode).toBe(200);
+    expect(res200.body.claim.receiptBypassOverride).toBe(true);
   });
 });

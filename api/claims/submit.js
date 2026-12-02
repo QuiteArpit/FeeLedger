@@ -6,6 +6,7 @@ import {
 } from '../../src/constants/feeTables.js';
 import { evaluatePetitionerEligibility } from '../../src/constants/eligibility.js';
 import {
+  findReceiptBypassEntry,
   findWhitelistEntry,
   getAdminServices,
   loadPetitionerByUid,
@@ -118,7 +119,17 @@ export default async function handler(req, res) {
     const exceedsUnverifiedRevised = summary.breakdown.some(
       (r) => !verifiedReceipts?.[r.sem] && r.actualPaid > r.revisedFee
     );
-    const actuallyEdited = editDiff.list.length > 0 || exceedsUnverifiedRevised || Boolean(wasEdited);
+    const bypassEntry =
+      typeof findReceiptBypassEntry === 'function'
+        ? await findReceiptBypassEntry(db, { uid: decoded.uid, docId: userRecord.id, email })
+        : null;
+    const receiptBypassOverride = Boolean(bypassEntry);
+    const missingRequiredReceipts = [2, 3, 4, 5, 6].some((s) => !verifiedReceipts?.[s]);
+    const actuallyEdited =
+      editDiff.list.length > 0 ||
+      exceedsUnverifiedRevised ||
+      Boolean(wasEdited) ||
+      (receiptBypassOverride && missingRequiredReceipts);
 
     if (actuallyEdited && !String(editReason || '').trim()) {
       return res.status(400).json({ error: 'Please provide a reason for editing the parsed amounts.' });
@@ -152,6 +163,7 @@ export default async function handler(req, res) {
       editDiff: editDiff.list,
       verifiedReceipts,
       whitelistedOverride,
+      receiptBypassOverride,
       submittedAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     };
