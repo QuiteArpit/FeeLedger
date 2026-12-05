@@ -11,6 +11,7 @@ import {
 import { LoginCard, EligibilityBanner } from './components/AuthGate.jsx';
 import { RefundCalculator } from './components/RefundCalculator.jsx';
 import { AdminLedger } from './components/AdminLedger.jsx';
+import { MaintenancePage } from './components/MaintenancePage.jsx';
 
 export default function App() {
   const [dark, setDark] = useState(() => document.documentElement.classList.contains('dark'));
@@ -90,6 +91,11 @@ export default function App() {
     });
   }, []);
 
+  const isMaintenance =
+    import.meta.env.VITE_MAINTENANCE_MODE === 'true' ||
+    (typeof window !== 'undefined' &&
+      new URLSearchParams(window.location.search).get('maintenance') === '1');
+
   const role = resolveAdminRole(petitioner);
   const isAdmin = role === 'founder' || role === 'admin';
 
@@ -119,7 +125,7 @@ export default function App() {
           </div>
 
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-            {isAdmin && (
+            {isAdmin && !isMaintenance && (
               <div className="flex items-center bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-0.5">
                 <button
                   type="button"
@@ -157,7 +163,7 @@ export default function App() {
               {dark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
             </button>
 
-            {firebaseUser && (
+            {firebaseUser && !isMaintenance && (
               <button
                 type="button"
                 onClick={() => signOut(auth)}
@@ -172,8 +178,14 @@ export default function App() {
         </div>
       </header>
 
-      <main className="flex-1 max-w-5xl w-full mx-auto px-4 py-8">
-        {!isFirebaseConfigured ? (
+      <main
+        className={`flex-1 max-w-5xl w-full mx-auto px-4 ${
+          isMaintenance ? 'py-3 sm:py-4 flex items-center justify-center' : 'py-8'
+        }`}
+      >
+        {isMaintenance ? (
+          <MaintenancePage />
+        ) : !isFirebaseConfigured ? (
           <div className="max-w-lg mx-auto mt-10 p-6 rounded-2xl border border-amber-500/40 bg-amber-500/10 text-sm">
             <h2 className="font-bold text-base mb-1">Firebase Config Missing</h2>
             <p className="text-slate-600 dark:text-slate-300">
