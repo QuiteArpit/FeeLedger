@@ -122,9 +122,38 @@
   }
 }
 
+@keyframes maintFloat {
+  0%,
+  100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-4px);
+  }
+}
+
+.maint-float {
+  animation: maintFloat 5s ease-in-out infinite;
+}
+
+@keyframes maintShimmer {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(220%);
+  }
+}
+
+.maint-shimmer {
+  animation: maintShimmer 2.4s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   [data-enter],
-  .modal-enter {
+  .modal-enter,
+  .maint-float,
+  .maint-shimmer {
     animation: none;
   }
   .btn-press,
