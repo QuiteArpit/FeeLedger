@@ -28,6 +28,71 @@ export function groupPdfItemsIntoLines(items = []) {
   );
 }
 
+let patchedWorkerBlobUrl = null;
+
+const UINT8_POLYFILL_SRC = `
+if (typeof Uint8Array !== 'undefined') {
+  if (typeof Uint8Array.prototype.toHex !== 'function') {
+    Object.defineProperty(Uint8Array.prototype, 'toHex', {
+      configurable: true,
+      writable: true,
+      value: function () {
+        let out = '';
+        for (let i = 0; i < this.length; i++) {
+          out += this[i].toString(16).padStart(2, '0');
+        }
+        return out;
+      },
+    });
+  }
+  if (typeof Uint8Array.fromBase64 !== 'function') {
+    Object.defineProperty(Uint8Array, 'fromBase64', {
+      configurable: true,
+      writable: true,
+      value: function (b64) {
+        const bin = atob(String(b64).replace(/\\s+/g, ''));
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        return bytes;
+      },
+    });
+  }
+}
+`;
+
+function ensureMainThreadUint8Polyfills() {
+  if (typeof Uint8Array === 'undefined') return false;
+  let needed = false;
+  if (typeof Uint8Array.prototype.toHex !== 'function') {
+    needed = true;
+    Object.defineProperty(Uint8Array.prototype, 'toHex', {
+      configurable: true,
+      writable: true,
+      value: function () {
+        let out = '';
+        for (let i = 0; i < this.length; i++) {
+          out += this[i].toString(16).padStart(2, '0');
+        }
+        return out;
+      },
+    });
+  }
+  if (typeof Uint8Array.fromBase64 !== 'function') {
+    needed = true;
+    Object.defineProperty(Uint8Array, 'fromBase64', {
+      configurable: true,
+      writable: true,
+      value: function (b64) {
+        const bin = atob(String(b64).replace(/\s+/g, ''));
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        return bytes;
+      },
+    });
+  }
+  return needed;
+}
+
 /**
  * Extracts all text lines from a browser File/Blob PDF using pdfjs-dist.
  */
@@ -37,11 +102,24 @@ export async function extractLinesFromPdfFile(file) {
     throw new Error('Only downloaded PDF (.pdf) receipts are allowed.');
   }
 
+  const needsPolyfill = ensureMainThreadUint8Polyfills();
   const pdfjsLib = await import('pdfjs-dist');
-  pdfjsLib.GlobalWorkerOptions.workerSrc = new URL(
+  const rawWorkerUrl = new URL(
     'pdfjs-dist/build/pdf.worker.min.mjs',
     import.meta.url
   ).toString();
+
+  if (needsPolyfill && typeof Blob !== 'undefined' && typeof URL?.createObjectURL === 'function') {
+    if (!patchedWorkerBlobUrl) {
+      const shim = `${UINT8_POLYFILL_SRC}\nawait import(${JSON.stringify(rawWorkerUrl)});\n`;
+      patchedWorkerBlobUrl = URL.createObjectURL(
+        new Blob([shim], { type: 'application/javascript' })
+      );
+    }
+    pdfjsLib.GlobalWorkerOptions.workerSrc = patchedWorkerBlobUrl;
+  } else {
+    pdfjsLib.GlobalWorkerOptions.workerSrc = rawWorkerUrl;
+  }
 
   const buffer = await file.arrayBuffer();
   const pdf = await pdfjsLib.getDocument({ data: buffer }).promise;
