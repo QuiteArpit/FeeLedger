@@ -1,4 +1,5 @@
 import {
+  findCustomFeeEntry,
   findReceiptBypassEntry,
   findWhitelistEntry,
   getAdminServices,
@@ -22,9 +23,10 @@ export default async function handler(req, res) {
       '';
 
     const lookup = { uid: decoded.uid, docId: userRecord?.id, email };
-    const [entry, bypassEntry] = await Promise.all([
+    const [entry, bypassEntry, customFeeEntry] = await Promise.all([
       findWhitelistEntry(db, lookup),
       typeof findReceiptBypassEntry === 'function' ? findReceiptBypassEntry(db, lookup) : null,
+      typeof findCustomFeeEntry === 'function' ? findCustomFeeEntry(db, lookup) : null,
     ]);
 
     return res.status(200).json({
@@ -33,6 +35,16 @@ export default async function handler(req, res) {
       receiptBypass: Boolean(bypassEntry),
       receiptBypassEntry: bypassEntry
         ? { reason: bypassEntry.reason || '', addedAt: bypassEntry.addedAt || '' }
+        : null,
+      customFeeProfile: customFeeEntry
+        ? {
+            waiverPct: Number(customFeeEntry.waiverPct) || 0,
+            fromSem: Number(customFeeEntry.fromSem) || 2,
+            flatDiscount: Number(customFeeEntry.flatDiscount) || 0,
+            discountScope: customFeeEntry.discountScope || 'BOTH',
+            semOverrides: customFeeEntry.semOverrides || {},
+            note: customFeeEntry.note || '',
+          }
         : null,
     });
   } catch (err) {

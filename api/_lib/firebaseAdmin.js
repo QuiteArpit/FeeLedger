@@ -136,6 +136,10 @@ export async function findReceiptBypassEntry(db, { uid, docId, email } = {}) {
   return findOverrideEntry(db, 'fee_refund_receipt_bypass', { uid, docId, email });
 }
 
+export async function findCustomFeeEntry(db, { uid, docId, email } = {}) {
+  return findOverrideEntry(db, 'fee_refund_custom_fees', { uid, docId, email });
+}
+
 async function findOverrideEntry(db, collectionName, { uid, docId, email } = {}) {
   const col = db.collection(collectionName);
   if (uid) {

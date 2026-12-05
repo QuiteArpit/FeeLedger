@@ -12,7 +12,11 @@ function localApiPlugin() {
         const urlPath = (req.url || '').split('?')[0];
         const routeMap = {
           '/api/claims/submit': './api/claims/submit.js',
+          '/api/claims/whitelist-status': './api/claims/whitelist-status.js',
           '/api/admin/claims': './api/admin/claims.js',
+          '/api/admin/whitelist': './api/admin/whitelist.js',
+          '/api/admin/receipt-bypass': './api/admin/receipt-bypass.js',
+          '/api/admin/custom-fees': './api/admin/custom-fees.js',
         };
         const handlerPath = routeMap[urlPath];
         if (!handlerPath) return next();

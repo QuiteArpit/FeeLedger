@@ -1,11 +1,13 @@
 import {
   calculateRefundSummary,
+  computeCustomSemesterFees,
   computeEditDiff,
   isTfwPetitioner,
   mapDeptToStreamGroup,
 } from '../../src/constants/feeTables.js';
 import { evaluatePetitionerEligibility } from '../../src/constants/eligibility.js';
 import {
+  findCustomFeeEntry,
   findReceiptBypassEntry,
   findWhitelistEntry,
   getAdminServices,
@@ -114,7 +116,19 @@ export default async function handler(req, res) {
     const verifiedReceipts = sanitizeVerifiedReceipts(rawReceipts);
     const branchGroup = mapDeptToStreamGroup(rawDept);
     const bankDetails = validateBankDetails(rawBank);
-    const summary = calculateRefundSummary(branchGroup, semesterInputs, { isTfw });
+    const customFeeEntry =
+      typeof findCustomFeeEntry === 'function'
+        ? await findCustomFeeEntry(db, { uid: decoded.uid, docId: userRecord.id, email })
+        : null;
+    const customFees = customFeeEntry
+      ? computeCustomSemesterFees(branchGroup, customFeeEntry)
+      : null;
+    const customFeeNote = customFeeEntry?.note || '';
+    const summary = calculateRefundSummary(branchGroup, semesterInputs, {
+      isTfw,
+      customFees,
+      customFeeNote,
+    });
     const editDiff = computeEditDiff(summary.breakdown, verifiedReceipts);
     const exceedsUnverifiedRevised = summary.breakdown.some(
       (r) => !verifiedReceipts?.[r.sem] && r.actualPaid > r.revisedFee

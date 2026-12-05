@@ -8,6 +8,7 @@ const mockIsAdminUser = vi.fn();
 const mockIsFounderUser = vi.fn();
 const mockFindWhitelistEntry = vi.fn();
 const mockFindReceiptBypassEntry = vi.fn();
+const mockFindCustomFeeEntry = vi.fn();
 const mockGetActiveUserCollections = vi.fn();
 
 vi.mock('../_lib/firebaseAdmin.js', () => ({
@@ -18,6 +19,7 @@ vi.mock('../_lib/firebaseAdmin.js', () => ({
   isFounderUser: (...args) => mockIsFounderUser(...args),
   findWhitelistEntry: (...args) => mockFindWhitelistEntry(...args),
   findReceiptBypassEntry: (...args) => mockFindReceiptBypassEntry(...args),
+  findCustomFeeEntry: (...args) => mockFindCustomFeeEntry(...args),
   getActiveUserCollections: (...args) => mockGetActiveUserCollections(...args),
 }));
 
@@ -321,5 +323,46 @@ describe('Defaulter Whitelist access & override', () => {
     );
     expect(res200.statusCode).toBe(200);
     expect(res200.body.claim.receiptBypassOverride).toBe(true);
+  });
+
+  it('applies custom fee concession from Firestore on submit', async () => {
+    mockVerifyBearerToken.mockResolvedValue({ uid: 'u_cf', email: 'cf@example.com' });
+    mockGetAdminServices.mockReturnValue({
+      db: { collection: () => ({ doc: () => ({ create: mockCreate }) }) },
+    });
+    mockLoadPetitionerByUid.mockResolvedValue({
+      id: 'u_cf',
+      name: 'Concession Student',
+      department: 'CSE',
+      collections: {},
+    });
+    mockFindReceiptBypassEntry.mockResolvedValueOnce(null);
+    mockFindCustomFeeEntry.mockResolvedValueOnce({
+      waiverPct: 20,
+      fromSem: 2,
+      note: '20% Merit Concession',
+    });
+    mockCreate.mockResolvedValue({});
+
+    const res = createRes();
+    await submitHandler(
+      {
+        method: 'POST',
+        body: {
+          bankDetails: VALID_BANK,
+          verifiedReceipts: { 2: { status: 'PAID_REVISED', academicPaid: 59925 } },
+          semesterInputs: [
+            { sem: 2, status: 'PAID_REVISED', actualPaid: 59925, finePaid: 0 },
+            { sem: 7, status: 'NOT_PAID', actualPaid: 0, finePaid: 0 },
+          ],
+        },
+      },
+      res
+    );
+    expect(res.statusCode).toBe(200);
+    expect(res.body.claim.hasCustomFees).toBe(true);
+    expect(res.body.claim.customFeeNote).toBe('20% Merit Concession');
+    expect(res.body.claim.originalSeventhSemFee).toBe(40290);
+    expect(res.body.claim.grossRefundable).toBe(59925 - 37650);
   });
 });

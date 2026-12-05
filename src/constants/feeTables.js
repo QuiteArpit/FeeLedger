@@ -72,11 +72,103 @@ export const TFW_FEES = {
 };
 
 /**
- * Returns the semester fee table for a branch group (regular or TFW).
+ * Computes custom per-semester { original, revised } fee baselines from a
+ * petitioner's concession profile (e.g. 20% off tuition, 50% off from Sem 3,
+ * flat rupee discount, or explicit per-semester originalFee overrides).
  */
-export function getSemesterFees(branchGroup = 'GROUP_A', isTfw = false) {
+const DEV_FEE_BY_GROUP = {
+  GROUP_A: 9075,
+  GROUP_B: 8250,
+};
+
+/**
+ * Computes custom per-semester { original, revised } fee baselines from a
+ * petitioner's concession profile (e.g. 20% off tuition, 50% off from Sem 3/4,
+ * flat rupee discount, or explicit per-semester original/revised overrides).
+ * Note: Development Fee & non-tuition fees remain 100%; only Tuition Fee is discounted.
+ */
+export function computeCustomSemesterFees(branchGroup = 'GROUP_A', customProfile = null) {
   const group = STREAM_GROUPS[branchGroup];
   if (!group) throw new Error(`Invalid branch group: ${branchGroup}`);
+  if (!customProfile || typeof customProfile !== 'object') return null;
+
+  const waiverPct = Math.max(0, Math.min(100, Number(customProfile.waiverPct) || 0));
+  const fromSem = Math.max(2, Math.min(8, Number(customProfile.fromSem) || 2));
+  const flatDiscount = Math.max(0, Math.round(Number(customProfile.flatDiscount) || 0));
+  const discountScope = ['BOTH', 'ORIGINAL_ONLY', 'REVISED_ONLY'].includes(
+    customProfile.discountScope
+  )
+    ? customProfile.discountScope
+    : 'BOTH';
+  const applyToOriginal = discountScope === 'BOTH' || discountScope === 'ORIGINAL_ONLY';
+  const applyToRevised = discountScope === 'BOTH' || discountScope === 'REVISED_ONLY';
+  const overrides =
+    customProfile.semOverrides && typeof customProfile.semOverrides === 'object'
+      ? customProfile.semOverrides
+      : {};
+  const devFee = DEV_FEE_BY_GROUP[branchGroup] || 0;
+
+  const result = {};
+  for (const { sem } of SEMESTERS) {
+    const regular = group.fees[sem];
+    const nonTuition = TFW_FEES[branchGroup][sem].original;
+    const baseTuition = Math.max(0, regular.original - nonTuition);
+    const revisedTuition = Math.max(0, regular.revised - nonTuition - devFee);
+
+    let customOriginal = regular.original;
+    let customRevised = regular.revised;
+
+    if (sem >= fromSem && (waiverPct > 0 || flatDiscount > 0)) {
+      if (applyToOriginal) {
+        const discountedOriginalTuition = Math.max(
+          0,
+          Math.round(baseTuition * (1 - waiverPct / 100) - flatDiscount)
+        );
+        customOriginal = nonTuition + discountedOriginalTuition;
+      }
+      if (applyToRevised) {
+        const discountedRevisedTuition = Math.max(
+          0,
+          Math.round(revisedTuition * (1 - waiverPct / 100) - flatDiscount)
+        );
+        customRevised = nonTuition + devFee + discountedRevisedTuition;
+      }
+    }
+
+    const rawOv = overrides[sem] ?? overrides[String(sem)];
+    if (rawOv !== undefined && rawOv !== null && rawOv !== '') {
+      if (typeof rawOv === 'object' && !Array.isArray(rawOv)) {
+        const ovOrig = Number(rawOv.original);
+        if (rawOv.original !== undefined && rawOv.original !== '' && Number.isFinite(ovOrig) && ovOrig >= 0) {
+          customOriginal = Math.min(500000, Math.round(ovOrig));
+        }
+        const ovRev = Number(rawOv.revised);
+        if (rawOv.revised !== undefined && rawOv.revised !== '' && Number.isFinite(ovRev) && ovRev >= 0) {
+          customRevised = Math.min(500000, Math.round(ovRev));
+        }
+      } else {
+        const ovOrig = Number(rawOv);
+        if (Number.isFinite(ovOrig) && ovOrig >= 0) {
+          customOriginal = Math.min(500000, Math.round(ovOrig));
+        }
+      }
+    }
+
+    result[sem] = {
+      original: customOriginal,
+      revised: Math.max(customOriginal, customRevised),
+    };
+  }
+  return result;
+}
+
+/**
+ * Returns the semester fee table for a branch group (regular, TFW, or custom concession).
+ */
+export function getSemesterFees(branchGroup = 'GROUP_A', isTfw = false, customFees = null) {
+  const group = STREAM_GROUPS[branchGroup];
+  if (!group) throw new Error(`Invalid branch group: ${branchGroup}`);
+  if (customFees) return customFees;
   return isTfw ? TFW_FEES[branchGroup] : group.fees;
 }
 
@@ -159,8 +251,11 @@ export function formatDepartmentAbbrev(deptStr = '') {
 /**
  * Preloads Semesters 2-6 as PAID_REVISED and Semester 7 as NOT_PAID.
  */
-export function buildDefaultSemesterInputs(branchGroup = 'GROUP_A', { isTfw = false } = {}) {
-  const table = getSemesterFees(branchGroup, isTfw);
+export function buildDefaultSemesterInputs(
+  branchGroup = 'GROUP_A',
+  { isTfw = false, customFees = null } = {}
+) {
+  const table = getSemesterFees(branchGroup, isTfw, customFees);
   return SEMESTERS.map(({ sem }) => {
     const status = sem >= 7 ? PAYMENT_STATUS.NOT_PAID : PAYMENT_STATUS.PAID_REVISED;
     const actualPaid = status === PAYMENT_STATUS.PAID_REVISED ? table[sem].revised : 0;
@@ -177,10 +272,14 @@ export function buildDefaultSemesterInputs(branchGroup = 'GROUP_A', { isTfw = fa
 /**
  * Pure server- & client-shared refund and 7th-semester settlement calculator.
  */
-export function calculateRefundSummary(branchGroup, semesterInputs = [], { isTfw = false } = {}) {
+export function calculateRefundSummary(
+  branchGroup,
+  semesterInputs = [],
+  { isTfw = false, customFees = null, customFeeNote = '' } = {}
+) {
   const group = STREAM_GROUPS[branchGroup];
   if (!group) throw new Error(`Invalid branch group: ${branchGroup}`);
-  const fees = getSemesterFees(branchGroup, isTfw);
+  const fees = getSemesterFees(branchGroup, isTfw, customFees);
 
   const inputBySem = new Map();
   for (const row of semesterInputs) {
@@ -280,6 +379,8 @@ export function calculateRefundSummary(branchGroup, semesterInputs = [], { isTfw
     branchGroup: group.id,
     branchGroupLabel: group.label,
     isTfw: Boolean(isTfw),
+    hasCustomFees: Boolean(customFees),
+    customFeeNote: customFees ? String(customFeeNote || '').trim() : '',
     breakdown,
     grossRefundable,
     seventhSemStatus,
