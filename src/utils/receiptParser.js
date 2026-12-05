@@ -201,10 +201,12 @@ function allocateAcrossSemesters(startSem, endSem, academicPaid, finePaid, arrea
   });
 }
 
+const RECEIPT_HEADER_RE = /\b(?:MONEY\s+RECEIPT|ADJUSTMENT\s+DOCUMENT)\b/i;
+
 function parseSingleReceiptChunk(lines, branchGroup = 'GROUP_A', options = {}) {
   const fullText = lines.join('\n');
 
-  if (!/MONEY RECEIPT/i.test(fullText) || !/B\.?\s*C\.?\s*ROY/i.test(fullText)) {
+  if (!RECEIPT_HEADER_RE.test(fullText) || !/B\.?\s*C\.?\s*ROY/i.test(fullText)) {
     throw new Error('Not a valid Dr. B.C. Roy Engineering College Money Receipt.');
   }
 
@@ -213,7 +215,7 @@ function parseSingleReceiptChunk(lines, branchGroup = 'GROUP_A', options = {}) {
   const uniRollMatch = fullText.match(/University\s*Roll\s+(\d+)/i);
 
   const rangeMatch = fullText.match(/Semester\s+(\d+)\s*(?:st|nd|rd|th)?\s*to\s*(\d+)\s*(?:st|nd|rd|th)?/i);
-  const singleMatch = fullText.match(/Semester\s+(\d+)(?:st|nd|rd|th)?\s*Semester/i);
+  const singleMatch = fullText.match(/Semester\s+(\d+)(?:st|nd|rd|th)?(?:\s*Semester)?\b/i);
 
   if (!rangeMatch && !singleMatch) {
     throw new Error('Could not detect Semester number on this receipt.');
@@ -227,6 +229,7 @@ function parseSingleReceiptChunk(lines, branchGroup = 'GROUP_A', options = {}) {
   }
 
   let inParticulars = false;
+  let isSemAmountFormat = false;
   let academicPaid = 0;
   let hostelExcluded = 0;
   let finePaid = 0;
@@ -240,6 +243,7 @@ function parseSingleReceiptChunk(lines, branchGroup = 'GROUP_A', options = {}) {
 
     if (/^PARTICULARS\b/i.test(line)) {
       inParticulars = true;
+      isSemAmountFormat = /^PARTICULARS\s+SEM\s+AMOUNT\b/i.test(line);
       continue;
     }
     if (!inParticulars) continue;
@@ -250,7 +254,10 @@ function parseSingleReceiptChunk(lines, branchGroup = 'GROUP_A', options = {}) {
       break;
     }
 
-    const itemMatch = line.match(/^([A-Z0-9 .&/()-]+?)\s+([\d,]+\.\d{2})\b/i);
+    const itemMatch = isSemAmountFormat
+      ? line.match(/^([A-Z0-9 .&/()-]+?)\s+\d{1,2}\s+([\d,]+\.\d{2})\b/i) ||
+        line.match(/^([A-Z0-9 .&/()-]+?)\s+([\d,]+\.\d{2})\b/i)
+      : line.match(/^([A-Z0-9 .&/()-]+?)\s+([\d,]+\.\d{2})\b/i);
     if (!itemMatch) continue;
 
     const label = itemMatch[1].trim().toUpperCase();
@@ -322,14 +329,14 @@ export function parseBcrecReceipt(input, branchGroup = 'GROUP_A', options = {}) 
   const lines = Array.isArray(input) ? input : String(input || '').split(/\r?\n/);
   const fullText = lines.join('\n');
 
-  if (!/MONEY RECEIPT/i.test(fullText) || !/B\.?\s*C\.?\s*ROY/i.test(fullText)) {
+  if (!RECEIPT_HEADER_RE.test(fullText) || !/B\.?\s*C\.?\s*ROY/i.test(fullText)) {
     throw new Error('Not a valid Dr. B.C. Roy Engineering College Money Receipt.');
   }
 
   const receiptChunks = [];
   let currentChunk = [];
   for (const line of lines) {
-    if (/\bMONEY RECEIPT\b/i.test(line) && currentChunk.some((l) => l.trim().length > 0)) {
+    if (RECEIPT_HEADER_RE.test(line) && currentChunk.some((l) => l.trim().length > 0)) {
       receiptChunks.push(currentChunk);
       currentChunk = [line];
     } else {
