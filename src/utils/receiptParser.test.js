@@ -235,4 +235,37 @@ Total 48,450.00
     expect(parsed.status).toBe(PAYMENT_STATUS.PAID_ORIGINAL);
     expect(parsed.isTfw).toBe(false);
   });
+
+  it('tallies split common items (e.g. TUITION FEES across 2 pages) and re-evaluates status from combined total', () => {
+    const RAKESH_MERGED_SEM6 = `
+MONEY RECEIPT
+DR.B.C.ROY ENGINEERING COLLEGE, DURGAPUR
+Receipt No JRN-12062026-57 Date 12/06/2026
+Student Name STUDENT SEVEN Roll Number 2300007
+Semester 6th Semester
+PARTICULARS AMOUNT SEMESTER
+DEVELOPMENT 9,075.00 01/01/2026 - 30/06/2026
+TUITION FEES 14,300.00 01/01/2026 - 30/06/2026
+Total 23,375.00
+MONEY RECEIPT
+DR.B.C.ROY ENGINEERING COLLEGE, DURGAPUR
+Receipt No JRN-17042026-5 Date 17/04/2026
+Student Name STUDENT SEVEN Roll Number 2300007
+Semester 6th Semester
+PARTICULARS AMOUNT SEMESTER
+EXAMINATION FEES OF MAKAUT 1,200.00 01/01/2026 - 30/06/2026
+FINE 3,000.00 ONE TIME
+LIBRARY FEES 750.00 01/01/2026 - 30/06/2026
+STUDENT WELFARE FUND 500.00 01/01/2026 - 30/06/2026
+TUITION FEES 46,200.00 01/01/2026 - 30/06/2026
+Total 51,650.00
+`;
+    const parsed = parseBcrecReceipt(RAKESH_MERGED_SEM6, 'GROUP_A');
+    expect(parsed.receiptCount).toBe(2);
+    expect(parsed.sem).toBe(6);
+    expect(parsed.academicPaid).toBe(72025);
+    expect(parsed.finePaid).toBe(3000);
+    expect(parsed.status).toBe(PAYMENT_STATUS.PAID_REVISED);
+    expect(parsed.receiptNo).toBe('JRN-12062026-57, JRN-17042026-5');
+  });
 });
