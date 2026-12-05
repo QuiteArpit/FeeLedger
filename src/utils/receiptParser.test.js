@@ -210,4 +210,29 @@ Total 9,325.00
     expect(parsed.status).toBe(PAYMENT_STATUS.PAID_REVISED);
     expect(parsed.receiptNo).toBe('JRN-18082026-8, JRN-21092026-2');
   });
+
+  it('parses ADJUSTMENT DOCUMENT format (rptStudentMrOther.rpt) with "Semester <N>" and "PARTICULARS SEM AMOUNT"', () => {
+    const ADJUSTMENT_DOC = `
+ADJUSTMENT DOCUMENT
+DR.B.C.ROY ENGINEERING COLLEGE, DURGAPUR
+Receipt No JRN-21052025-12 Date 21/05/2025
+Student Name SUSHMIT GHOSH Roll Number 2313073
+Fathers Name SANTANU GHOSH Semester 4
+Stream Computer Science and Design
+PARTICULARS SEM AMOUNT
+TUITION FEES 4 41000.00
+FINE 4 5000.00
+EXAMINATION FEES OF MAKAUT 4 1200.00
+LIBRARY FEES 4 750.00
+STUDENT WELFARE FUND 4 500.00
+Total 48,450.00
+`;
+    const parsed = parseBcrecReceipt(ADJUSTMENT_DOC, 'GROUP_B');
+    expect(parsed.sem).toBe(4);
+    expect(parsed.collegeRoll).toBe('2313073');
+    expect(parsed.academicPaid).toBe(43450);
+    expect(parsed.finePaid).toBe(5000);
+    expect(parsed.status).toBe(PAYMENT_STATUS.PAID_ORIGINAL);
+    expect(parsed.isTfw).toBe(false);
+  });
 });
