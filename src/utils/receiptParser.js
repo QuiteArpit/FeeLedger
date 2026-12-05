@@ -30,67 +30,99 @@ export function groupPdfItemsIntoLines(items = []) {
 
 let patchedWorkerBlobUrl = null;
 
-const UINT8_POLYFILL_SRC = `
-if (typeof Uint8Array !== 'undefined') {
-  if (typeof Uint8Array.prototype.toHex !== 'function') {
-    Object.defineProperty(Uint8Array.prototype, 'toHex', {
-      configurable: true,
-      writable: true,
-      value: function () {
-        let out = '';
-        for (let i = 0; i < this.length; i++) {
-          out += this[i].toString(16).padStart(2, '0');
-        }
-        return out;
-      },
-    });
-  }
-  if (typeof Uint8Array.fromBase64 !== 'function') {
-    Object.defineProperty(Uint8Array, 'fromBase64', {
-      configurable: true,
-      writable: true,
-      value: function (b64) {
-        const bin = atob(String(b64).replace(/\\s+/g, ''));
-        const bytes = new Uint8Array(bin.length);
-        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-        return bytes;
-      },
-    });
-  }
-}
-`;
+function applyPdfJsCompatPolyfills() {
+  let applied = false;
 
-function ensureMainThreadUint8Polyfills() {
-  if (typeof Uint8Array === 'undefined') return false;
-  let needed = false;
-  if (typeof Uint8Array.prototype.toHex !== 'function') {
-    needed = true;
-    Object.defineProperty(Uint8Array.prototype, 'toHex', {
+  if (typeof Promise !== 'undefined' && typeof Promise.withResolvers !== 'function') {
+    applied = true;
+    Object.defineProperty(Promise, 'withResolvers', {
       configurable: true,
       writable: true,
       value: function () {
-        let out = '';
-        for (let i = 0; i < this.length; i++) {
-          out += this[i].toString(16).padStart(2, '0');
-        }
-        return out;
+        let resolve;
+        let reject;
+        const promise = new Promise((res, rej) => {
+          resolve = res;
+          reject = rej;
+        });
+        return { promise, resolve, reject };
       },
     });
   }
-  if (typeof Uint8Array.fromBase64 !== 'function') {
-    needed = true;
-    Object.defineProperty(Uint8Array, 'fromBase64', {
+
+  if (typeof Map !== 'undefined') {
+    if (typeof Map.prototype.getOrInsert !== 'function') {
+      applied = true;
+      Object.defineProperty(Map.prototype, 'getOrInsert', {
+        configurable: true,
+        writable: true,
+        value: function (key, defaultValue) {
+          if (this.has(key)) return this.get(key);
+          this.set(key, defaultValue);
+          return defaultValue;
+        },
+      });
+    }
+    if (typeof Map.prototype.getOrInsertComputed !== 'function') {
+      applied = true;
+      Object.defineProperty(Map.prototype, 'getOrInsertComputed', {
+        configurable: true,
+        writable: true,
+        value: function (key, callbackfn) {
+          if (this.has(key)) return this.get(key);
+          const val = callbackfn(key);
+          this.set(key, val);
+          return val;
+        },
+      });
+    }
+  }
+
+  if (typeof Array !== 'undefined' && typeof Array.prototype.findLast !== 'function') {
+    applied = true;
+    Object.defineProperty(Array.prototype, 'findLast', {
       configurable: true,
       writable: true,
-      value: function (b64) {
-        const bin = atob(String(b64).replace(/\s+/g, ''));
-        const bytes = new Uint8Array(bin.length);
-        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-        return bytes;
+      value: function (predicate, thisArg) {
+        for (let i = this.length - 1; i >= 0; i--) {
+          if (predicate.call(thisArg, this[i], i, this)) return this[i];
+        }
+        return undefined;
       },
     });
   }
-  return needed;
+
+  if (typeof Uint8Array !== 'undefined') {
+    if (typeof Uint8Array.prototype.toHex !== 'function') {
+      applied = true;
+      Object.defineProperty(Uint8Array.prototype, 'toHex', {
+        configurable: true,
+        writable: true,
+        value: function () {
+          let out = '';
+          for (let i = 0; i < this.length; i++) {
+            out += this[i].toString(16).padStart(2, '0');
+          }
+          return out;
+        },
+      });
+    }
+    if (typeof Uint8Array.fromBase64 !== 'function') {
+      applied = true;
+      Object.defineProperty(Uint8Array, 'fromBase64', {
+        configurable: true,
+        writable: true,
+        value: function (b64) {
+          const bin = atob(String(b64).replace(/\s+/g, ''));
+          const bytes = new Uint8Array(bin.length);
+          for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+          return bytes;
+        },
+      });
+    }
+  }
+
+  return applied;
 }
 
 /**
@@ -102,7 +134,7 @@ export async function extractLinesFromPdfFile(file) {
     throw new Error('Only downloaded PDF (.pdf) receipts are allowed.');
   }
 
-  const needsPolyfill = ensureMainThreadUint8Polyfills();
+  const needsPolyfill = applyPdfJsCompatPolyfills();
   const pdfjsLib = await import('pdfjs-dist');
   const rawWorkerUrl = new URL(
     'pdfjs-dist/build/pdf.worker.min.mjs',
@@ -111,7 +143,7 @@ export async function extractLinesFromPdfFile(file) {
 
   if (needsPolyfill && typeof Blob !== 'undefined' && typeof URL?.createObjectURL === 'function') {
     if (!patchedWorkerBlobUrl) {
-      const shim = `${UINT8_POLYFILL_SRC}\nawait import(${JSON.stringify(rawWorkerUrl)});\n`;
+      const shim = `(${applyPdfJsCompatPolyfills.toString()})();\nawait import(${JSON.stringify(rawWorkerUrl)});\n`;
       patchedWorkerBlobUrl = URL.createObjectURL(
         new Blob([shim], { type: 'application/javascript' })
       );
