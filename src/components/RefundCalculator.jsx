@@ -19,6 +19,7 @@ import {
   STREAM_GROUPS,
   buildDefaultSemesterInputs,
   calculateRefundSummary,
+  computeCustomSemesterFees,
   computeEditDiff,
   formatDepartmentAbbrev,
   getSemesterFees,
@@ -38,6 +39,7 @@ export function RefundCalculator({
   onClaimSaved,
   receiptBypass = false,
   receiptBypassReason = '',
+  customFeeProfile = null,
 }) {
   const isLocked = Boolean(existingClaim);
 
@@ -56,6 +58,12 @@ export function RefundCalculator({
     () => Boolean(existingClaim?.isTfw ?? isTfwPetitioner(petitioner)),
     [existingClaim, petitioner]
   );
+  const customFees = useMemo(
+    () => (customFeeProfile ? computeCustomSemesterFees(detectedGroup, customFeeProfile) : null),
+    [detectedGroup, customFeeProfile]
+  );
+  const customFeeNote = existingClaim?.customFeeNote || customFeeProfile?.note || '';
+  const hasCustomFees = Boolean(existingClaim?.hasCustomFees || customFees);
   const [inputs, setInputs] = useState(() => {
     if (existingClaim?.breakdown?.length >= 6) {
       return existingClaim.breakdown.map((b) => ({
@@ -68,6 +76,7 @@ export function RefundCalculator({
     }
     return buildDefaultSemesterInputs(detectedGroup, {
       isTfw: Boolean(existingClaim?.isTfw ?? isTfwPetitioner(petitioner)),
+      customFees: customFeeProfile ? computeCustomSemesterFees(detectedGroup, customFeeProfile) : null,
     });
   });
 
@@ -128,8 +137,8 @@ export function RefundCalculator({
   }, [allRequiredParsed, isLocked]);
 
   const summary = useMemo(
-    () => calculateRefundSummary(branchGroup, inputs, { isTfw }),
-    [branchGroup, inputs, isTfw]
+    () => calculateRefundSummary(branchGroup, inputs, { isTfw, customFees, customFeeNote }),
+    [branchGroup, inputs, isTfw, customFees, customFeeNote]
   );
 
   const editDiff = useMemo(
@@ -148,7 +157,7 @@ export function RefundCalculator({
   };
 
   const handleResetToParsed = () => {
-    const defaults = buildDefaultSemesterInputs(branchGroup, { isTfw });
+    const defaults = buildDefaultSemesterInputs(branchGroup, { isTfw, customFees });
     setInputs(
       defaults.map((row) => {
         const v = verifiedSems[row.sem];
@@ -168,7 +177,7 @@ export function RefundCalculator({
   };
 
   const updateRow = (sem, patch) => {
-    const fees = getSemesterFees(branchGroup, isTfw);
+    const fees = getSemesterFees(branchGroup, isTfw, customFees);
     setManualFilledSems((prev) => ({ ...prev, [sem]: true }));
     setInputs((prev) =>
       prev.map((row) => {
@@ -198,7 +207,7 @@ export function RefundCalculator({
     for (const file of files) {
       try {
         const lines = await extractLinesFromPdfFile(file);
-        const parsed = parseBcrecReceipt(lines, branchGroup, { isTfw });
+        const parsed = parseBcrecReceipt(lines, branchGroup, { isTfw, customFees });
 
         const recRolls = [parsed.collegeRoll, parsed.universityRoll].filter(Boolean);
         if (petRolls.length > 0 && recRolls.length > 0 && !recRolls.some((r) => petRolls.includes(r))) {
@@ -388,7 +397,7 @@ export function RefundCalculator({
           <div><span className="text-slate-700">University Roll:</span> <strong className="tabular-nums">{uniRoll}</strong></div>
           <div><span className="text-slate-700">Email:</span> <strong>{petitioner.email || '-'}</strong></div>
           <div><span className="text-slate-700">Phone:</span> <strong className="tabular-nums">{phone}</strong></div>
-          <div><span className="text-slate-700">Fee Stream:</span> <strong>{STREAM_GROUPS[branchGroup].label}{isTfw ? ' (TFW)' : ''}</strong></div>
+          <div><span className="text-slate-700">Fee Stream:</span> <strong>{STREAM_GROUPS[branchGroup].label}{isTfw ? ' (TFW)' : hasCustomFees ? ' (Custom Concession)' : ''}</strong></div>
           <div><span className="text-slate-700">Petition / Group:</span> <strong>{petitionGroup}{caseSerial !== '-' ? ` (#${caseSerial})` : ''}</strong></div>
         </div>
       </div>
@@ -618,11 +627,19 @@ export function RefundCalculator({
           >
             <div className="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
               <div>
-                <h3 className="font-bold text-slate-900 dark:text-white text-sm sm:text-base flex items-center gap-2">
+                <h3 className="font-bold text-slate-900 dark:text-white text-sm sm:text-base flex flex-wrap items-center gap-2">
                   <span>Academic Fee Ledger (2nd – 8th Semester, Without Hostel)</span>
                   {isTfw && (
                     <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-500/15 text-indigo-600 dark:text-indigo-300 border border-indigo-500/30">
                       TFW
+                    </span>
+                  )}
+                  {hasCustomFees && (
+                    <span
+                      title={customFeeNote || 'Custom fee concession applied'}
+                      className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-violet-500/15 text-violet-600 dark:text-violet-300 border border-violet-500/30"
+                    >
+                      Custom Concession{customFeeNote ? `: ${customFeeNote}` : ''}
                     </span>
                   )}
                 </h3>

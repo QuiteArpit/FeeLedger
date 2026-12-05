@@ -173,8 +173,8 @@ export async function extractLinesFromPdfFile(file) {
 
 const parseAmount = (str) => Number(String(str || '0').replace(/,/g, ''));
 
-function getMasterForSem(branchGroup, sem, isTfw = false) {
-  const fees = getSemesterFees(branchGroup, isTfw);
+function getMasterForSem(branchGroup, sem, isTfw = false, customFees = null) {
+  const fees = getSemesterFees(branchGroup, isTfw, customFees);
   // 8th sem (out-of-scope) mirrors 7th sem revised/original for splitting combined receipts
   return fees[sem] || fees[7];
 }
@@ -183,7 +183,16 @@ function getMasterForSem(branchGroup, sem, isTfw = false) {
  * Splits a combined academic total across startSem..endSem using master fee tables,
  * then returns only the in-scope (2nd-7th) semester allocations.
  */
-function allocateAcrossSemesters(startSem, endSem, academicPaid, finePaid, arrearPaid, branchGroup, isTfw = false) {
+function allocateAcrossSemesters(
+  startSem,
+  endSem,
+  academicPaid,
+  finePaid,
+  arrearPaid,
+  branchGroup,
+  isTfw = false,
+  customFees = null
+) {
   const allSems = [];
   for (let s = startSem; s <= endSem; s++) allSems.push(s);
 
@@ -196,15 +205,21 @@ function allocateAcrossSemesters(startSem, endSem, academicPaid, finePaid, arrea
     );
   }
 
-  const totalRevised = allSems.reduce((sum, s) => sum + getMasterForSem(branchGroup, s, isTfw).revised, 0);
-  const totalOriginal = allSems.reduce((sum, s) => sum + getMasterForSem(branchGroup, s, isTfw).original, 0);
+  const totalRevised = allSems.reduce(
+    (sum, s) => sum + getMasterForSem(branchGroup, s, isTfw, customFees).revised,
+    0
+  );
+  const totalOriginal = allSems.reduce(
+    (sum, s) => sum + getMasterForSem(branchGroup, s, isTfw, customFees).original,
+    0
+  );
 
   let perSemPaid = new Map();
 
   if (Math.abs(academicPaid - totalRevised) <= 10) {
-    for (const s of allSems) perSemPaid.set(s, getMasterForSem(branchGroup, s, isTfw).revised);
+    for (const s of allSems) perSemPaid.set(s, getMasterForSem(branchGroup, s, isTfw, customFees).revised);
   } else if (Math.abs(academicPaid - totalOriginal) <= 10) {
-    for (const s of allSems) perSemPaid.set(s, getMasterForSem(branchGroup, s, isTfw).original);
+    for (const s of allSems) perSemPaid.set(s, getMasterForSem(branchGroup, s, isTfw, customFees).original);
   } else {
     // Proportional allocation weighted by each semester's revised fee
     let remaining = academicPaid;
@@ -212,7 +227,9 @@ function allocateAcrossSemesters(startSem, endSem, academicPaid, finePaid, arrea
       if (idx === allSems.length - 1) {
         perSemPaid.set(s, Math.max(0, Math.round(remaining)));
       } else {
-        const share = Math.round((academicPaid * getMasterForSem(branchGroup, s, isTfw).revised) / totalRevised);
+        const share = Math.round(
+          (academicPaid * getMasterForSem(branchGroup, s, isTfw, customFees).revised) / totalRevised
+        );
         perSemPaid.set(s, share);
         remaining -= share;
       }
@@ -220,7 +237,7 @@ function allocateAcrossSemesters(startSem, endSem, academicPaid, finePaid, arrea
   }
 
   return inScopeSems.map((sem, idx) => {
-    const master = getMasterForSem(branchGroup, sem, isTfw);
+    const master = getMasterForSem(branchGroup, sem, isTfw, customFees);
     const paid = perSemPaid.get(sem) || 0;
     const status = paid <= master.original ? PAYMENT_STATUS.PAID_ORIGINAL : PAYMENT_STATUS.PAID_REVISED;
     return {
@@ -330,7 +347,8 @@ function parseSingleReceiptChunk(lines, branchGroup = 'GROUP_A', options = {}) {
     roundedFine,
     roundedArrear,
     branchGroup,
-    isTfw
+    isTfw,
+    options.customFees || null
   );
 
   return {
@@ -438,7 +456,12 @@ export function parseBcrecReceipt(input, branchGroup = 'GROUP_A', options = {}) 
   const allocations = Array.from(bySem.values())
     .sort((a, b) => a.sem - b.sem)
     .map((entry) => {
-      const master = getMasterForSem(branchGroup, entry.sem, effectiveIsTfw);
+      const master = getMasterForSem(
+        branchGroup,
+        entry.sem,
+        effectiveIsTfw,
+        options.customFees || null
+      );
       const status =
         entry.academicPaid <= master.original
           ? PAYMENT_STATUS.PAID_ORIGINAL

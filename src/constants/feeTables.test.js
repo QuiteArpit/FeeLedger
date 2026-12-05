@@ -3,6 +3,7 @@ import {
   PAYMENT_STATUS,
   buildDefaultSemesterInputs,
   calculateRefundSummary,
+  computeCustomSemesterFees,
   computeEditDiff,
   formatDepartmentAbbrev,
   isTfwPetitioner,
@@ -159,5 +160,54 @@ describe('calculateRefundSummary', () => {
     expect(res.breakdown[0].feeExcess).toBe(550);
     expect(res.breakdown[1].actualPaid).toBe(2450);
     expect(res.breakdown[1].feeExcess).toBe(0);
+  });
+
+  it('computes 20% tuition waiver and 50% from 3rd Sem custom fee profiles including 7th Sem adjustment', () => {
+    const waiver20 = computeCustomSemesterFees('GROUP_A', { waiverPct: 20, fromSem: 2 });
+    // Sem 2: original 80% of 44000 (35200) + 2450 = 37650; revised: 80% of 60500 (48400) + 9075 dev + 2450 = 59925
+    expect(waiver20[2].original).toBe(37650);
+    expect(waiver20[2].revised).toBe(59925);
+    expect(waiver20[7].original).toBe(40290);
+
+    const halfFromSem3 = computeCustomSemesterFees('GROUP_A', { waiverPct: 50, fromSem: 3 });
+    // Sem 2 remains 100% (46450), Sem 3 is 50% of 45100 (22550) + 2450 = 25000, Sem 7 is 50% of 47300 (23650) + 2450 = 26100
+    expect(halfFromSem3[2].original).toBe(46450);
+    expect(halfFromSem3[3].original).toBe(25000);
+    expect(halfFromSem3[7].original).toBe(26100);
+
+    const summary = calculateRefundSummary(
+      'GROUP_A',
+      [
+        { sem: 2, status: PAYMENT_STATUS.PAID_REVISED, actualPaid: 72025, finePaid: 0 },
+        { sem: 3, status: PAYMENT_STATUS.PAID_REVISED, actualPaid: 39325, finePaid: 0 },
+        { sem: 7, status: PAYMENT_STATUS.NOT_PAID, actualPaid: 0, finePaid: 0 },
+      ],
+      { customFees: halfFromSem3, customFeeNote: '50% off from 3rd Sem' }
+    );
+    expect(summary.hasCustomFees).toBe(true);
+    expect(summary.breakdown[0].feeExcess).toBe(72025 - 46450);
+    expect(summary.breakdown[1].feeExcess).toBe(39325 - 25000);
+    expect(summary.originalSeventhSemFee).toBe(26100);
+    expect(summary.adjustedForSeventhSem).toBe(26100);
+  });
+
+  it('supports discountScope (ORIGINAL_ONLY, REVISED_ONLY) and per-sem { original, revised } overrides', () => {
+    const origOnly = computeCustomSemesterFees('GROUP_A', {
+      waiverPct: 50,
+      fromSem: 2,
+      discountScope: 'ORIGINAL_ONLY',
+    });
+    expect(origOnly[2].original).toBe(24450); // 50% of 44000 + 2450
+    expect(origOnly[2].revised).toBe(72025); // regular revised unchanged
+
+    const revOnly = computeCustomSemesterFees('GROUP_A', {
+      waiverPct: 20,
+      fromSem: 2,
+      discountScope: 'REVISED_ONLY',
+      semOverrides: { 4: { original: 30000, revised: 55000 } },
+    });
+    expect(revOnly[2].original).toBe(46450); // regular original unchanged
+    expect(revOnly[2].revised).toBe(59925); // 20% off revised tuition (48400) + 9075 dev + 2450
+    expect(revOnly[4]).toEqual({ original: 30000, revised: 55000 });
   });
 });

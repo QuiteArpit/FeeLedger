@@ -14,12 +14,18 @@ import {
   RefreshCw,
   Search,
   ShieldCheck,
+  SlidersHorizontal,
   Trash2,
   UserPlus,
   X,
 } from 'lucide-react';
 import { auth } from '../firebase.js';
-import { STREAM_GROUPS, formatDepartmentAbbrev } from '../constants/feeTables.js';
+import {
+  SEMESTERS,
+  STREAM_GROUPS,
+  computeCustomSemesterFees,
+  formatDepartmentAbbrev,
+} from '../constants/feeTables.js';
 
 const inr = (n) => `₹${Number(n || 0).toLocaleString('en-IN')}`;
 const getClaimTotalFine = (c) =>
@@ -129,6 +135,23 @@ export function AdminLedger({ isFounder = false }) {
   const [bpPetitioners, setBpPetitioners] = useState([]);
   const [bpEntries, setBpEntries] = useState([]);
   const [selectedBpIds, setSelectedBpIds] = useState([]);
+
+  // Admin & Founder Custom Fees / Concession state
+  const [showCustomFeeModal, setShowCustomFeeModal] = useState(false);
+  const [cfLoading, setCfLoading] = useState(false);
+  const [cfSaving, setCfSaving] = useState(false);
+  const [cfError, setCfError] = useState('');
+  const [cfTab, setCfTab] = useState('CONFIGURE'); // 'CONFIGURE' | 'LIST'
+  const [cfSearch, setCfSearch] = useState('');
+  const [cfPetitioners, setCfPetitioners] = useState([]);
+  const [cfEntries, setCfEntries] = useState([]);
+  const [cfSelectedPetitioner, setCfSelectedPetitioner] = useState(null);
+  const [cfWaiverPct, setCfWaiverPct] = useState('0');
+  const [cfFromSem, setCfFromSem] = useState(2);
+  const [cfFlatDiscount, setCfFlatDiscount] = useState('0');
+  const [cfDiscountScope, setCfDiscountScope] = useState('BOTH');
+  const [cfSemOverrides, setCfSemOverrides] = useState({});
+  const [cfNote, setCfNote] = useState('');
 
   const fetchClaims = async () => {
     setLoading(true);
@@ -448,6 +471,93 @@ export function AdminLedger({ isFounder = false }) {
     }
   };
 
+  const openCustomFeeModal = async () => {
+    setShowCustomFeeModal(true);
+    setCfError('');
+    setCfLoading(true);
+    try {
+      const data = await apiFetch('/api/admin/custom-fees?includePetitioners=1');
+      setCfEntries(data.customFeesList || []);
+      setCfPetitioners(data.petitioners || []);
+    } catch (err) {
+      setCfError(err.message);
+    } finally {
+      setCfLoading(false);
+    }
+  };
+
+  const filteredCfPetitioners = useMemo(() => {
+    const q = cfSearch.trim().toLowerCase();
+    return cfPetitioners.filter((p) => {
+      if (!q) return true;
+      return (
+        String(p.name || '').toLowerCase().includes(q) ||
+        String(p.collegeRoll || '').toLowerCase().includes(q) ||
+        String(p.universityRoll || '').toLowerCase().includes(q) ||
+        String(p.email || '').toLowerCase().includes(q) ||
+        String(p.department || '').toLowerCase().includes(q)
+      );
+    });
+  }, [cfPetitioners, cfSearch]);
+
+  const cfPreviewFees = useMemo(() => {
+    if (!cfSelectedPetitioner) return null;
+    const bg = cfSelectedPetitioner.branchGroup || 'GROUP_A';
+    return computeCustomSemesterFees(bg, {
+      waiverPct: Number(cfWaiverPct) || 0,
+      fromSem: Number(cfFromSem) || 2,
+      flatDiscount: Number(cfFlatDiscount) || 0,
+      discountScope: cfDiscountScope,
+      semOverrides: cfSemOverrides,
+    });
+  }, [cfSelectedPetitioner, cfWaiverPct, cfFromSem, cfFlatDiscount, cfDiscountScope, cfSemOverrides]);
+
+  const handleSaveCustomFee = async () => {
+    if (!cfSelectedPetitioner || cfSaving) return;
+    setCfSaving(true);
+    setCfError('');
+    try {
+      await apiFetch('/api/admin/custom-fees', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          petitioner: cfSelectedPetitioner,
+          waiverPct: Number(cfWaiverPct) || 0,
+          fromSem: Number(cfFromSem) || 2,
+          flatDiscount: Number(cfFlatDiscount) || 0,
+          discountScope: cfDiscountScope,
+          semOverrides: cfSemOverrides,
+          note: cfNote.trim(),
+        }),
+      });
+      const refreshed = await apiFetch('/api/admin/custom-fees?includePetitioners=1');
+      setCfEntries(refreshed.customFeesList || []);
+      setCfPetitioners(refreshed.petitioners || []);
+      setCfTab('LIST');
+    } catch (err) {
+      setCfError(err.message);
+    } finally {
+      setCfSaving(false);
+    }
+  };
+
+  const handleRemoveCustomFee = async (id, name) => {
+    if (!window.confirm(`Remove custom fee concession for ${name || id}?`)) return;
+    setCfError('');
+    try {
+      await apiFetch('/api/admin/custom-fees', {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id }),
+      });
+      const refreshed = await apiFetch('/api/admin/custom-fees?includePetitioners=1');
+      setCfEntries(refreshed.customFeesList || []);
+      setCfPetitioners(refreshed.petitioners || []);
+    } catch (err) {
+      setCfError(err.message);
+    }
+  };
+
   const toggleCsvKey = (key) => {
     setSelectedCsvKeys((prev) =>
       prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key]
@@ -612,6 +722,13 @@ export function AdminLedger({ isFounder = false }) {
                 <Layers className="w-3.5 h-3.5" /> Dept / TFW
               </button>
             </div>
+            <button
+              type="button"
+              onClick={openCustomFeeModal}
+              className="btn-press px-3 py-2 rounded-lg border border-violet-500/40 bg-violet-500/10 text-violet-600 dark:text-violet-300 hover:bg-violet-500/20 text-xs font-semibold inline-flex items-center gap-1.5"
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5" /> Custom Fees
+            </button>
             <button
               type="button"
               onClick={openBypassModal}
@@ -948,6 +1065,334 @@ export function AdminLedger({ isFounder = false }) {
           )}
         </div>
       )}
+
+      {/* Admin & Founder Custom Fees / Concession Modal */}
+      {showCustomFeeModal &&
+        createPortal(
+          <div
+            onClick={() => setShowCustomFeeModal(false)}
+            className="no-print fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 pb-[calc(1rem+env(safe-area-inset-bottom,0px))]"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="modal-enter max-w-3xl w-full max-h-[90dvh] overflow-y-auto overscroll-contain bg-white dark:bg-[#0c101a] border border-slate-200 dark:border-slate-800 rounded-xl p-5 sm:p-6 shadow-2xl space-y-4"
+            >
+              <div className="flex items-start justify-between gap-4 border-b border-slate-200 dark:border-slate-800 pb-3">
+                <div>
+                  <h3 className="text-base font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
+                    <SlidersHorizontal className="w-4 h-4 text-violet-500" />
+                    <span>Custom Fee Concessions &amp; Partial Waivers</span>
+                  </h3>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                    Configure partial tuition waivers (e.g. 20% off, 50% off from 3rd Sem) or per-semester Original Fee overrides.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowCustomFeeModal(false)}
+                  aria-label="Close custom fee modal"
+                  className="btn-press p-1.5 rounded-lg border border-slate-200 dark:border-slate-800 text-slate-500 hover:text-slate-900 dark:hover:text-white"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="flex items-center gap-2 border-b border-slate-200 dark:border-slate-800 pb-2 text-xs font-semibold">
+                <button
+                  type="button"
+                  onClick={() => setCfTab('CONFIGURE')}
+                  className={`px-3 py-1.5 rounded-lg inline-flex items-center gap-1.5 ${
+                    cfTab === 'CONFIGURE'
+                      ? 'bg-saffron-500 text-white'
+                      : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  <SlidersHorizontal className="w-3.5 h-3.5" /> Configure Petitioner
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCfTab('LIST')}
+                  className={`px-3 py-1.5 rounded-lg inline-flex items-center gap-1.5 ${
+                    cfTab === 'LIST'
+                      ? 'bg-saffron-500 text-white'
+                      : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  Configured ({cfEntries.length})
+                </button>
+              </div>
+
+              {cfError && (
+                <div className="p-3 rounded-xl bg-red-500/10 border border-red-500/30 text-red-500 text-xs">
+                  {cfError}
+                </div>
+              )}
+
+              {cfLoading ? (
+                <div className="py-10 text-center text-xs text-slate-500 flex items-center justify-center gap-2">
+                  <Loader2 className="w-4 h-4 animate-spin" /> Loading petitioners from registry...
+                </div>
+              ) : cfTab === 'CONFIGURE' ? (
+                <div className="space-y-4">
+                  <div className="relative">
+                    <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      value={cfSearch}
+                      onChange={(e) => setCfSearch(e.target.value)}
+                      placeholder="Search petitioner by name, roll no, email, branch..."
+                      className="w-full pl-9 pr-3 py-2 rounded-xl bg-white dark:bg-navy-900 border border-slate-300 dark:border-slate-700 text-xs sm:text-sm"
+                    />
+                  </div>
+
+                  <div className="border border-slate-200 dark:border-slate-800 rounded-xl max-h-44 overflow-y-auto divide-y divide-slate-200 dark:divide-slate-800">
+                    {filteredCfPetitioners.length === 0 ? (
+                      <div className="p-4 text-center text-xs text-slate-500">
+                        No matching petitioners found.
+                      </div>
+                    ) : (
+                      filteredCfPetitioners.slice(0, 60).map((p) => {
+                        const isSel = cfSelectedPetitioner?.id === p.id;
+                        return (
+                          <button
+                            key={p.id}
+                            type="button"
+                            onClick={() => {
+                              setCfSelectedPetitioner(p);
+                              const existing = cfEntries.find(
+                                (e) => e.id === p.id || e.uid === p.uid
+                              );
+                              setCfWaiverPct(String(existing?.waiverPct ?? 0));
+                              setCfFromSem(Number(existing?.fromSem ?? 2));
+                              setCfFlatDiscount(String(existing?.flatDiscount ?? 0));
+                              setCfDiscountScope(existing?.discountScope || 'BOTH');
+                              const normalizedOv = {};
+                              if (existing?.semOverrides && typeof existing.semOverrides === 'object') {
+                                for (const [k, v] of Object.entries(existing.semOverrides)) {
+                                  normalizedOv[k] =
+                                    v && typeof v === 'object' ? v : { original: String(v ?? '') };
+                                }
+                              }
+                              setCfSemOverrides(normalizedOv);
+                              setCfNote(existing?.note || '');
+                            }}
+                            className={`w-full text-left px-3.5 py-2 text-xs flex items-center justify-between gap-2 hover:bg-slate-50 dark:hover:bg-white/[0.03] ${
+                              isSel ? 'bg-violet-500/10' : ''
+                            }`}
+                          >
+                            <div className="min-w-0">
+                              <div className="font-semibold text-slate-900 dark:text-white truncate">
+                                {p.name}
+                              </div>
+                              <div className="text-[11px] text-slate-500 truncate">
+                                {p.collegeRoll || p.universityRoll || '-'} · {p.email || '-'} ·{' '}
+                                {formatDepartmentAbbrev(p.department || '-')}
+                              </div>
+                            </div>
+                            <span className="text-[10px] font-semibold text-slate-500 shrink-0">
+                              {STREAM_GROUPS[p.branchGroup]?.label}
+                            </span>
+                          </button>
+                        );
+                      })
+                    )}
+                  </div>
+
+                  {cfSelectedPetitioner && (
+                    <div className="space-y-3 border border-violet-500/30 bg-violet-500/[0.04] rounded-xl p-4">
+                      <div className="text-xs font-bold text-slate-900 dark:text-white">
+                        Selected: {cfSelectedPetitioner.name} (
+                        {cfSelectedPetitioner.collegeRoll || cfSelectedPetitioner.universityRoll || '-'})
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+                        <div>
+                          <label className="block text-slate-500 mb-1">Tuition Waiver (%)</label>
+                          <input
+                            type="number"
+                            min="0"
+                            max="100"
+                            value={cfWaiverPct}
+                            onChange={(e) => setCfWaiverPct(e.target.value)}
+                            className="w-full px-3 py-1.5 rounded-lg bg-white dark:bg-[#07080d] border border-slate-300 dark:border-slate-700 font-semibold"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-slate-500 mb-1">Effective From Sem</label>
+                          <select
+                            value={cfFromSem}
+                            onChange={(e) => setCfFromSem(Number(e.target.value))}
+                            className="w-full px-3 py-1.5 rounded-lg bg-white dark:bg-[#07080d] border border-slate-300 dark:border-slate-700 font-semibold"
+                          >
+                            {SEMESTERS.map((s) => (
+                              <option key={s.sem} value={s.sem}>
+                                {s.label} onward
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        <div>
+                          <label className="block text-slate-500 mb-1">Flat Tuition Discount (₹)</label>
+                          <input
+                            type="number"
+                            min="0"
+                            value={cfFlatDiscount}
+                            onChange={(e) => setCfFlatDiscount(e.target.value)}
+                            className="w-full px-3 py-1.5 rounded-lg bg-white dark:bg-[#07080d] border border-slate-300 dark:border-slate-700 font-semibold"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-slate-500 mb-1">Apply Discount To</label>
+                          <select
+                            value={cfDiscountScope}
+                            onChange={(e) => setCfDiscountScope(e.target.value)}
+                            className="w-full px-3 py-1.5 rounded-lg bg-white dark:bg-[#07080d] border border-slate-300 dark:border-slate-700 font-semibold"
+                          >
+                            <option value="BOTH">Both Original &amp; Revised</option>
+                            <option value="ORIGINAL_ONLY">Original Fee Only</option>
+                            <option value="REVISED_ONLY">Revised Fee Only</option>
+                          </select>
+                        </div>
+                      </div>
+
+                      {cfPreviewFees && (
+                        <div>
+                          <div className="flex items-center justify-between gap-2 mb-1.5">
+                            <span className="text-[11px] font-semibold text-slate-500">
+                              Computed Original &amp; Revised Fee Baseline (2nd–8th Sem — editable per semester)
+                            </span>
+                            {Object.keys(cfSemOverrides).length > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => setCfSemOverrides({})}
+                                className="text-[11px] font-semibold text-violet-500 hover:underline"
+                              >
+                                Clear Overrides
+                              </button>
+                            )}
+                          </div>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 text-xs">
+                            {SEMESTERS.map(({ sem, label }) => {
+                              const rawOv = cfSemOverrides[sem] ?? cfSemOverrides[String(sem)] ?? {};
+                              const origOv = typeof rawOv === 'object' ? rawOv.original ?? '' : rawOv;
+                              const revOv = typeof rawOv === 'object' ? rawOv.revised ?? '' : '';
+                              return (
+                                <div
+                                  key={sem}
+                                  className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#07080d] p-2 space-y-1.5"
+                                >
+                                  <div className="text-[11px] font-bold text-slate-700 dark:text-slate-200">
+                                    {label}
+                                  </div>
+                                  <div>
+                                    <div className="text-[10px] text-slate-500">
+                                      Original (Active: {inr(cfPreviewFees[sem].original)})
+                                    </div>
+                                    <input
+                                      type="number"
+                                      min="0"
+                                      placeholder={String(cfPreviewFees[sem].original)}
+                                      value={origOv}
+                                      onChange={(e) =>
+                                        setCfSemOverrides((prev) => ({
+                                          ...prev,
+                                          [sem]: {
+                                            ...(typeof prev[sem] === 'object' ? prev[sem] : {}),
+                                            original: e.target.value,
+                                          },
+                                        }))
+                                      }
+                                      className="w-full text-xs font-bold bg-transparent border-b border-slate-300 dark:border-slate-700 focus:outline-none focus:border-violet-500 tabular-nums"
+                                    />
+                                  </div>
+                                  <div>
+                                    <div className="text-[10px] text-slate-500">
+                                      Revised (Active: {inr(cfPreviewFees[sem].revised)})
+                                    </div>
+                                    <input
+                                      type="number"
+                                      min="0"
+                                      placeholder={String(cfPreviewFees[sem].revised)}
+                                      value={revOv}
+                                      onChange={(e) =>
+                                        setCfSemOverrides((prev) => ({
+                                          ...prev,
+                                          [sem]: {
+                                            ...(typeof prev[sem] === 'object' ? prev[sem] : {}),
+                                            revised: e.target.value,
+                                          },
+                                        }))
+                                      }
+                                      className="w-full text-xs font-bold bg-transparent border-b border-slate-300 dark:border-slate-700 focus:outline-none focus:border-violet-500 tabular-nums"
+                                    />
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
+
+                      <div className="flex flex-wrap items-center gap-2 pt-1">
+                        <input
+                          type="text"
+                          value={cfNote}
+                          onChange={(e) => setCfNote(e.target.value)}
+                          placeholder="Concession note (e.g. 20% Tuition Waiver, 50% from 3rd Sem)"
+                          className="flex-1 min-w-[200px] px-3 py-2 rounded-xl bg-white dark:bg-[#07080d] border border-slate-300 dark:border-slate-700 text-xs"
+                        />
+                        <button
+                          type="button"
+                          disabled={cfSaving}
+                          onClick={handleSaveCustomFee}
+                          className="btn-press px-4 py-2 rounded-lg bg-saffron-500 hover:bg-saffron-600 text-white text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-50"
+                        >
+                          {cfSaving && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                          Save Custom Fees
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div className="border border-slate-200 dark:border-slate-800 rounded-xl max-h-80 overflow-y-auto divide-y divide-slate-200 dark:divide-slate-800">
+                  {cfEntries.length === 0 ? (
+                    <div className="p-6 text-center text-xs text-slate-500">
+                      No petitioners currently have custom fee concessions.
+                    </div>
+                  ) : (
+                    cfEntries.map((entry) => (
+                      <div
+                        key={entry.id}
+                        className="flex items-center justify-between gap-3 px-3.5 py-2.5 text-xs"
+                      >
+                        <div className="min-w-0">
+                          <div className="font-semibold text-slate-900 dark:text-white truncate">
+                            {entry.name}
+                          </div>
+                          <div className="text-[11px] text-slate-500 truncate">
+                            {entry.collegeRoll || entry.universityRoll || '-'} ·{' '}
+                            {entry.waiverPct > 0 ? `${entry.waiverPct}% off from Sem ${entry.fromSem}` : ''}
+                            {entry.flatDiscount > 0 ? ` · -${inr(entry.flatDiscount)}` : ''}
+                            {entry.note ? ` · ${entry.note}` : ''}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveCustomFee(entry.id, entry.name)}
+                          className="px-2.5 py-1 rounded-lg border border-red-500/30 text-red-500 hover:bg-red-500/10 text-[11px] font-semibold shrink-0"
+                        >
+                          Remove
+                        </button>
+                      </div>
+                    ))
+                  )}
+                </div>
+              )}
+            </div>
+          </div>,
+          document.body
+        )}
 
       {/* Admin & Founder Receipt Bypass Modal */}
       {showBypassModal &&

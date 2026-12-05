@@ -21,6 +21,7 @@ export default function App() {
   const [eligibility, setEligibility] = useState(null);
   const [existingClaim, setExistingClaim] = useState(null);
   const [receiptBypass, setReceiptBypass] = useState({ bypassed: false, reason: '' });
+  const [customFeeProfile, setCustomFeeProfile] = useState(null);
   const [tab, setTab] = useState('calculator');
 
   const toggleTheme = () => {
@@ -45,6 +46,7 @@ export default function App() {
         setEligibility(null);
         setExistingClaim(null);
         setReceiptBypass({ bypassed: false, reason: '' });
+        setCustomFeeProfile(null);
         setAuthLoading(false);
         return;
       }
@@ -55,6 +57,7 @@ export default function App() {
         let evalResult = evaluatePetitionerEligibility(profile);
         const claim = await fetchExistingClaim(user.uid);
         let bypassInfo = { bypassed: false, reason: '' };
+        let customFeeInfo = null;
         if (!evalResult.eligible || !claim) {
           try {
             const token = await user.getIdToken();
@@ -77,6 +80,9 @@ export default function App() {
                   reason: wl.receiptBypassEntry?.reason || '',
                 };
               }
+              if (wl.customFeeProfile) {
+                customFeeInfo = wl.customFeeProfile;
+              }
             }
           } catch {
             // keep defaults if status check fails
@@ -84,6 +90,7 @@ export default function App() {
         }
         setEligibility(evalResult);
         setReceiptBypass(bypassInfo);
+        setCustomFeeProfile(customFeeInfo);
         setExistingClaim(claim);
       } finally {
         setAuthLoading(false);
@@ -213,6 +220,7 @@ export default function App() {
                 existingClaim={existingClaim}
                 receiptBypass={receiptBypass.bypassed}
                 receiptBypassReason={receiptBypass.reason}
+                customFeeProfile={customFeeProfile}
                 onClaimSaved={(claim) => setExistingClaim(claim)}
               />
             )}

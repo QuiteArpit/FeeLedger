@@ -66,6 +66,7 @@ export function buildOfficialClaimPdfDoc({ petitioner, summary, existingClaim, b
   // Student Dossier (2-column grid)
   y += 7;
   const isTfw = Boolean(summary?.isTfw ?? existingClaim?.isTfw);
+  const hasCustomFees = Boolean(summary?.hasCustomFees ?? existingClaim?.hasCustomFees);
   const col2X = margin + contentW / 2 + 2;
   const rows = [
     ['Name:', studentName, 'Department:', dept],
@@ -73,7 +74,9 @@ export function buildOfficialClaimPdfDoc({ petitioner, summary, existingClaim, b
     ['Email:', email, 'Phone:', String(phone)],
     [
       'Fee Stream:',
-      `${STREAM_GROUPS[summary.branchGroup]?.label || summary.branchGroup}${isTfw ? ' (TFW)' : ''}`,
+      `${STREAM_GROUPS[summary.branchGroup]?.label || summary.branchGroup}${
+        isTfw ? ' (TFW)' : hasCustomFees ? ' (Custom Concession)' : ''
+      }`,
       'Petition / Group:',
       `${petitionGroup}${caseSerial !== '-' ? ` (#${caseSerial})` : ''}`,
     ],
