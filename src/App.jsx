@@ -58,7 +58,7 @@ export default function App() {
         const claim = await fetchExistingClaim(user.uid);
         let bypassInfo = { bypassed: false, reason: '' };
         let customFeeInfo = null;
-        if (!evalResult.eligible || !claim) {
+        if (!evalResult.eligible || !claim || claim.hasCustomFees) {
           try {
             const token = await user.getIdToken();
             const res = await fetch('/api/claims/whitelist-status', {
