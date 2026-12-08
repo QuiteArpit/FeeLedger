@@ -1,44 +1,28 @@
 import {
-  getActiveUserCollections,
   getAdminServices,
   isAdminUser,
+  loadAllPetitioners,
   loadPetitionerByUid,
+  normalizePetitionerRecord,
   verifyBearerToken,
 } from '../_lib/firebaseAdmin.js';
 
 const VALID_UID = /^[A-Za-z0-9_-]{1,128}$/;
 
-async function enrichClaimsWithPetitionerInfo(db, claims) {
+export async function enrichClaimsWithPetitionerInfo(db, claims) {
   const needsEnrichment = claims.some((c) => !c.email || !c.phone || !c.petitionGroup);
-  if (!needsEnrichment || typeof getActiveUserCollections !== 'function') return claims;
+  if (!needsEnrichment || typeof loadAllPetitioners !== 'function') return claims;
 
-  const cols = await getActiveUserCollections(db);
+  const petitioners = await loadAllPetitioners(db);
   const byIdOrUid = new Map();
   const byEmail = new Map();
 
-  const snaps = await Promise.all(
-    cols.map((col) =>
-      db
-        .collection(col)
-        .get()
-        .then((snap) => ({ col, snap }))
-        .catch(() => null)
-    )
-  );
-
-  for (const entry of snaps) {
-    if (!entry?.snap) continue;
-    for (const d of entry.snap.docs) {
-      const data = { id: d.id, collectionName: entry.col, ...d.data() };
-      byIdOrUid.set(d.id, data);
-      if (data.uid) byIdOrUid.set(String(data.uid), data);
-      const em = String(
-        data.email || data.Email || data['Contact Email'] || data.authEmail || ''
-      )
-        .trim()
-        .toLowerCase();
-      if (em) byEmail.set(em, data);
-    }
+  for (const raw of petitioners) {
+    const data = normalizePetitionerRecord(raw);
+    byIdOrUid.set(data.id, data);
+    if (data.uid) byIdOrUid.set(data.uid, data);
+    const em = data.email.toLowerCase();
+    if (em) byEmail.set(em, data);
   }
 
   return claims.map((c) => {
@@ -49,18 +33,10 @@ async function enrichClaimsWithPetitionerInfo(db, claims) {
     if (!rec) return c;
     return {
       ...c,
-      email:
-        c.email || rec.email || rec.Email || rec['Contact Email'] || rec.authEmail || '',
-      phone: c.phone || rec.phone || rec.contactNo || rec.mobile || '',
-      petitionGroup:
-        c.petitionGroup ||
-        rec.group ||
-        rec.phase ||
-        rec.petitionNumber ||
-        rec.collectionName ||
-        '',
-      caseSerialNumber:
-        c.caseSerialNumber || rec.caseSerialNumber || rec.serialNumber || '',
+      email: c.email || rec.email,
+      phone: c.phone || rec.phone,
+      petitionGroup: c.petitionGroup || rec.petitionGroup,
+      caseSerialNumber: c.caseSerialNumber || rec.caseSerialNumber,
     };
   });
 }

@@ -227,9 +227,12 @@ function allocateAcrossSemesters(
       if (idx === allSems.length - 1) {
         perSemPaid.set(s, Math.max(0, Math.round(remaining)));
       } else {
-        const share = Math.round(
-          (academicPaid * getMasterForSem(branchGroup, s, isTfw, customFees).revised) / totalRevised
-        );
+        const share =
+          totalRevised > 0
+            ? Math.round(
+                (academicPaid * getMasterForSem(branchGroup, s, isTfw, customFees).revised) / totalRevised
+              )
+            : Math.round(academicPaid / allSems.length);
         perSemPaid.set(s, share);
         remaining -= share;
       }

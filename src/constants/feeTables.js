@@ -87,7 +87,7 @@ const DEV_FEE_BY_GROUP = {
  * flat rupee discount, or explicit per-semester original/revised overrides).
  * Note: Development Fee & non-tuition fees remain 100%; only Tuition Fee is discounted.
  */
-export function computeCustomSemesterFees(branchGroup = 'GROUP_A', customProfile = null) {
+export function computeCustomSemesterFees(branchGroup = 'GROUP_A', customProfile = null, isTfw = false) {
   const group = STREAM_GROUPS[branchGroup];
   if (!group) throw new Error(`Invalid branch group: ${branchGroup}`);
   if (!customProfile || typeof customProfile !== 'object') return null;
@@ -110,7 +110,7 @@ export function computeCustomSemesterFees(branchGroup = 'GROUP_A', customProfile
 
   const result = {};
   for (const { sem } of SEMESTERS) {
-    const regular = group.fees[sem];
+    const regular = isTfw ? TFW_FEES[branchGroup][sem] : group.fees[sem];
     const nonTuition = TFW_FEES[branchGroup][sem].original;
     const baseTuition = Math.max(0, regular.original - nonTuition);
     const revisedTuition = Math.max(0, regular.revised - nonTuition - devFee);
@@ -386,7 +386,7 @@ export function calculateRefundSummary(
     seventhSemStatus,
     eighthSemStatus,
     adjustedSem,
-    originalSeventhSemFee: fees[7].original,
+    originalSeventhSemFee: adjustedSemOriginalFee || fees[7].original,
     adjustedForSeventhSem,
     remainingSeventhSemPayable,
     netCashRefundDue,

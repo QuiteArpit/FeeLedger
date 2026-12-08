@@ -97,6 +97,34 @@ export async function getActiveUserCollections(db) {
   return cols;
 }
 
+/**
+ * Loads all petitioner documents once across `users` and `activeGroups` (deduplicated by doc id).
+ */
+export async function loadAllPetitioners(db) {
+  const cols = await getActiveUserCollections(db);
+  const snaps = await Promise.all(
+    cols.map((col) =>
+      db
+        .collection(col)
+        .get()
+        .then((snap) => ({ col, snap }))
+        .catch(() => null)
+    )
+  );
+
+  const seen = new Set();
+  const list = [];
+  for (const entry of snaps) {
+    if (!entry?.snap) continue;
+    for (const d of entry.snap.docs) {
+      if (seen.has(d.id)) continue;
+      seen.add(d.id);
+      list.push({ id: d.id, collectionName: entry.col, ...d.data() });
+    }
+  }
+  return list;
+}
+
 export async function loadPetitionerByUid(db, uid, email) {
   const cols = await getActiveUserCollections(db);
 
@@ -111,13 +139,45 @@ export async function loadPetitionerByUid(db, uid, email) {
       return { id: byUid.docs[0].id, collectionName: col, ...byUid.docs[0].data() };
     }
     if (email) {
-      const byEmail = await db.collection(col).where('email', '==', email).limit(1).get().catch(() => null);
+      const trimmedEmail = String(email).trim();
+      const lowerEmail = trimmedEmail.toLowerCase();
+      const byEmail = await db.collection(col).where('email', '==', trimmedEmail).limit(1).get().catch(() => null);
       if (byEmail && !byEmail.empty) {
         return { id: byEmail.docs[0].id, collectionName: col, ...byEmail.docs[0].data() };
+      }
+      if (lowerEmail !== trimmedEmail) {
+        const byLower = await db.collection(col).where('email', '==', lowerEmail).limit(1).get().catch(() => null);
+        if (byLower && !byLower.empty) {
+          return { id: byLower.docs[0].id, collectionName: col, ...byLower.docs[0].data() };
+        }
       }
     }
   }
   return null;
+}
+
+/**
+ * Extracts normalized contact/academic/petition fields from a raw Firestore petitioner record.
+ */
+export function normalizePetitionerRecord(data = {}) {
+  const email = String(
+    data.email || data.Email || data['Contact Email'] || data.authEmail || ''
+  ).trim();
+  const department = String(data.department || data.dept || data.branch || '');
+  return {
+    id: data.id,
+    uid: String(data.uid || data.id || ''),
+    name: data.fullName || data.name || 'Petitioner',
+    email,
+    phone: String(data.phone || data.contactNo || data.mobile || ''),
+    collegeRoll: String(data.collegeRoll || ''),
+    universityRoll: String(data.universityRoll || data.rollNo || ''),
+    department,
+    petitionGroup: String(
+      data.group || data.phase || data.petitionNumber || data.collectionName || ''
+    ),
+    caseSerialNumber: data.caseSerialNumber || data.serialNumber || '',
+  };
 }
 
 export function isAdminUser(userRecord, decodedToken) {

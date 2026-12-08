@@ -25,11 +25,26 @@ import {
   STREAM_GROUPS,
   computeCustomSemesterFees,
   formatDepartmentAbbrev,
+  mapDeptToStreamGroup,
 } from '../constants/feeTables.js';
+import { AdminOverrideModal, PetitionerSearchInput } from './AdminOverrideModal.jsx';
 
 const inr = (n) => `₹${Number(n || 0).toLocaleString('en-IN')}`;
 const getClaimTotalFine = (c) =>
   (c?.breakdown || []).reduce((sum, b) => sum + Number(b?.finePaid || 0), 0);
+
+const matchesPetitionerQuery = (p, query) => {
+  const q = query.trim().toLowerCase();
+  if (!q) return true;
+  return (
+    String(p.name || '').toLowerCase().includes(q) ||
+    String(p.collegeRoll || '').toLowerCase().includes(q) ||
+    String(p.universityRoll || '').toLowerCase().includes(q) ||
+    String(p.email || '').toLowerCase().includes(q) ||
+    String(p.department || '').toLowerCase().includes(q) ||
+    String(p.petitionGroup || '').toLowerCase().includes(q)
+  );
+};
 
 const formatDiff = (diff = []) =>
   diff
@@ -152,6 +167,8 @@ export function AdminLedger({ isFounder = false }) {
   const [cfDiscountScope, setCfDiscountScope] = useState('BOTH');
   const [cfSemOverrides, setCfSemOverrides] = useState({});
   const [cfNote, setCfNote] = useState('');
+  const [petitionerDirectory, setPetitionerDirectory] = useState(null);
+  const [defaultersCache, setDefaultersCache] = useState(null);
 
   const fetchClaims = async () => {
     setLoading(true);
@@ -159,6 +176,8 @@ export function AdminLedger({ isFounder = false }) {
     try {
       const data = await apiFetch('/api/admin/claims');
       setClaims(data.claims || []);
+      setPetitionerDirectory(null);
+      setDefaultersCache(null);
     } catch (err) {
       setError(err.message);
     } finally {
@@ -180,7 +199,7 @@ export function AdminLedger({ isFounder = false }) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ uid }),
       });
-      setClaims((prev) => prev.filter((c) => c.uid !== uid));
+      setClaims((prev) => prev.filter((c) => (c.id || c.uid) !== uid));
     } catch (err) {
       alert(err.message);
     }
@@ -320,9 +339,29 @@ export function AdminLedger({ isFounder = false }) {
     setWlError('');
     setWlLoading(true);
     try {
-      const data = await apiFetch('/api/admin/whitelist?includeDefaulters=1');
-      setWhitelistEntries(data.whitelist || []);
-      setDefaulters(data.defaulters || []);
+      const needsDefaulters = defaultersCache === null;
+      const data = await apiFetch(
+        needsDefaulters ? '/api/admin/whitelist?includeDefaulters=1' : '/api/admin/whitelist'
+      );
+      const wl = data.whitelist || [];
+      setWhitelistEntries(wl);
+      const baseDefaulters = needsDefaulters ? data.defaulters || [] : defaultersCache;
+      if (needsDefaulters) setDefaultersCache(baseDefaulters);
+      const wlIds = new Set(wl.map((w) => String(w.id)));
+      const wlUids = new Set(wl.map((w) => String(w.uid || '')).filter(Boolean));
+      const wlEmails = new Set(
+        wl.map((w) => String(w.email || '').trim().toLowerCase()).filter(Boolean)
+      );
+      setDefaulters(
+        baseDefaulters.map((d) => ({
+          ...d,
+          alreadyWhitelisted:
+            wlIds.has(String(d.id)) ||
+            wlIds.has(String(d.uid)) ||
+            wlUids.has(String(d.uid)) ||
+            (d.email && wlEmails.has(d.email.toLowerCase())),
+        }))
+      );
     } catch (err) {
       setWlError(err.message);
     } finally {
@@ -330,25 +369,35 @@ export function AdminLedger({ isFounder = false }) {
     }
   };
 
-  const filteredDefaulters = useMemo(() => {
-    const q = wlSearch.trim().toLowerCase();
-    return defaulters.filter((d) => {
-      if (d.alreadyWhitelisted) return false;
-      if (!q) return true;
-      return (
-        String(d.name || '').toLowerCase().includes(q) ||
-        String(d.collegeRoll || '').toLowerCase().includes(q) ||
-        String(d.universityRoll || '').toLowerCase().includes(q) ||
-        String(d.email || '').toLowerCase().includes(q) ||
-        String(d.department || '').toLowerCase().includes(q) ||
-        String(d.petitionGroup || '').toLowerCase().includes(q)
-      );
-    });
-  }, [defaulters, wlSearch]);
+  const filteredDefaulters = useMemo(
+    () => defaulters.filter((d) => !d.alreadyWhitelisted && matchesPetitionerQuery(d, wlSearch)),
+    [defaulters, wlSearch]
+  );
 
   const toggleDefaulterSelect = (id) => {
     setSelectedDefaulterIds((prev) =>
       prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+    );
+  };
+
+  const refreshWhitelistEntries = async () => {
+    const refreshed = await apiFetch('/api/admin/whitelist');
+    const wl = refreshed.whitelist || [];
+    setWhitelistEntries(wl);
+    const wlIds = new Set(wl.map((w) => String(w.id)));
+    const wlUids = new Set(wl.map((w) => String(w.uid || '')).filter(Boolean));
+    const wlEmails = new Set(
+      wl.map((w) => String(w.email || '').trim().toLowerCase()).filter(Boolean)
+    );
+    setDefaulters((prev) =>
+      prev.map((d) => ({
+        ...d,
+        alreadyWhitelisted:
+          wlIds.has(String(d.id)) ||
+          wlIds.has(String(d.uid)) ||
+          wlUids.has(String(d.uid)) ||
+          (d.email && wlEmails.has(d.email.toLowerCase())),
+      }))
     );
   };
 
@@ -365,9 +414,7 @@ export function AdminLedger({ isFounder = false }) {
       });
       setSelectedDefaulterIds([]);
       setWlReason('');
-      const refreshed = await apiFetch('/api/admin/whitelist?includeDefaulters=1');
-      setWhitelistEntries(refreshed.whitelist || []);
-      setDefaulters(refreshed.defaulters || []);
+      await refreshWhitelistEntries();
       setWlTab('LIST');
     } catch (err) {
       setWlError(err.message);
@@ -385,12 +432,26 @@ export function AdminLedger({ isFounder = false }) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ id }),
       });
-      const refreshed = await apiFetch('/api/admin/whitelist?includeDefaulters=1');
-      setWhitelistEntries(refreshed.whitelist || []);
-      setDefaulters(refreshed.defaulters || []);
+      await refreshWhitelistEntries();
     } catch (err) {
       setWlError(err.message);
     }
+  };
+
+  const markBypassedList = (list, entries) => {
+    const ids = new Set(entries.map((b) => String(b.id)));
+    const uids = new Set(entries.map((b) => String(b.uid || '')).filter(Boolean));
+    const emails = new Set(
+      entries.map((b) => String(b.email || '').trim().toLowerCase()).filter(Boolean)
+    );
+    return list.map((p) => ({
+      ...p,
+      alreadyBypassed:
+        ids.has(String(p.id)) ||
+        ids.has(String(p.uid)) ||
+        uids.has(String(p.uid)) ||
+        (p.email && emails.has(p.email.toLowerCase())),
+    }));
   };
 
   const openBypassModal = async () => {
@@ -398,9 +459,15 @@ export function AdminLedger({ isFounder = false }) {
     setBpError('');
     setBpLoading(true);
     try {
-      const data = await apiFetch('/api/admin/receipt-bypass?includePetitioners=1');
-      setBpEntries(data.bypassList || []);
-      setBpPetitioners(data.petitioners || []);
+      const needsDir = petitionerDirectory === null;
+      const data = await apiFetch(
+        needsDir ? '/api/admin/receipt-bypass?includePetitioners=1' : '/api/admin/receipt-bypass'
+      );
+      const entries = data.bypassList || [];
+      setBpEntries(entries);
+      const baseList = needsDir ? data.petitioners || [] : petitionerDirectory;
+      if (needsDir) setPetitionerDirectory(baseList);
+      setBpPetitioners(markBypassedList(baseList, entries));
     } catch (err) {
       setBpError(err.message);
     } finally {
@@ -408,21 +475,10 @@ export function AdminLedger({ isFounder = false }) {
     }
   };
 
-  const filteredBpPetitioners = useMemo(() => {
-    const q = bpSearch.trim().toLowerCase();
-    return bpPetitioners.filter((p) => {
-      if (p.alreadyBypassed) return false;
-      if (!q) return true;
-      return (
-        String(p.name || '').toLowerCase().includes(q) ||
-        String(p.collegeRoll || '').toLowerCase().includes(q) ||
-        String(p.universityRoll || '').toLowerCase().includes(q) ||
-        String(p.email || '').toLowerCase().includes(q) ||
-        String(p.department || '').toLowerCase().includes(q) ||
-        String(p.petitionGroup || '').toLowerCase().includes(q)
-      );
-    });
-  }, [bpPetitioners, bpSearch]);
+  const filteredBpPetitioners = useMemo(
+    () => bpPetitioners.filter((p) => !p.alreadyBypassed && matchesPetitionerQuery(p, bpSearch)),
+    [bpPetitioners, bpSearch]
+  );
 
   const toggleBpSelect = (id) => {
     setSelectedBpIds((prev) =>
@@ -443,9 +499,10 @@ export function AdminLedger({ isFounder = false }) {
       });
       setSelectedBpIds([]);
       setBpReason('');
-      const refreshed = await apiFetch('/api/admin/receipt-bypass?includePetitioners=1');
-      setBpEntries(refreshed.bypassList || []);
-      setBpPetitioners(refreshed.petitioners || []);
+      const refreshed = await apiFetch('/api/admin/receipt-bypass');
+      const entries = refreshed.bypassList || [];
+      setBpEntries(entries);
+      setBpPetitioners((prev) => markBypassedList(prev, entries));
       setBpTab('LIST');
     } catch (err) {
       setBpError(err.message);
@@ -463,9 +520,10 @@ export function AdminLedger({ isFounder = false }) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ id }),
       });
-      const refreshed = await apiFetch('/api/admin/receipt-bypass?includePetitioners=1');
-      setBpEntries(refreshed.bypassList || []);
-      setBpPetitioners(refreshed.petitioners || []);
+      const refreshed = await apiFetch('/api/admin/receipt-bypass');
+      const entries = refreshed.bypassList || [];
+      setBpEntries(entries);
+      setBpPetitioners((prev) => markBypassedList(prev, entries));
     } catch (err) {
       setBpError(err.message);
     }
@@ -476,9 +534,19 @@ export function AdminLedger({ isFounder = false }) {
     setCfError('');
     setCfLoading(true);
     try {
-      const data = await apiFetch('/api/admin/custom-fees?includePetitioners=1');
+      const needsDir = petitionerDirectory === null;
+      const data = await apiFetch(
+        needsDir ? '/api/admin/custom-fees?includePetitioners=1' : '/api/admin/custom-fees'
+      );
       setCfEntries(data.customFeesList || []);
-      setCfPetitioners(data.petitioners || []);
+      const baseList = needsDir
+        ? data.petitioners || []
+        : petitionerDirectory.map((p) => ({
+            ...p,
+            branchGroup: p.branchGroup || mapDeptToStreamGroup(p.department || ''),
+          }));
+      if (needsDir) setPetitionerDirectory(baseList);
+      setCfPetitioners(baseList);
     } catch (err) {
       setCfError(err.message);
     } finally {
@@ -486,30 +554,25 @@ export function AdminLedger({ isFounder = false }) {
     }
   };
 
-  const filteredCfPetitioners = useMemo(() => {
-    const q = cfSearch.trim().toLowerCase();
-    return cfPetitioners.filter((p) => {
-      if (!q) return true;
-      return (
-        String(p.name || '').toLowerCase().includes(q) ||
-        String(p.collegeRoll || '').toLowerCase().includes(q) ||
-        String(p.universityRoll || '').toLowerCase().includes(q) ||
-        String(p.email || '').toLowerCase().includes(q) ||
-        String(p.department || '').toLowerCase().includes(q)
-      );
-    });
-  }, [cfPetitioners, cfSearch]);
+  const filteredCfPetitioners = useMemo(
+    () => cfPetitioners.filter((p) => matchesPetitionerQuery(p, cfSearch)),
+    [cfPetitioners, cfSearch]
+  );
 
   const cfPreviewFees = useMemo(() => {
     if (!cfSelectedPetitioner) return null;
     const bg = cfSelectedPetitioner.branchGroup || 'GROUP_A';
-    return computeCustomSemesterFees(bg, {
-      waiverPct: Number(cfWaiverPct) || 0,
-      fromSem: Number(cfFromSem) || 2,
-      flatDiscount: Number(cfFlatDiscount) || 0,
-      discountScope: cfDiscountScope,
-      semOverrides: cfSemOverrides,
-    });
+    return computeCustomSemesterFees(
+      bg,
+      {
+        waiverPct: Number(cfWaiverPct) || 0,
+        fromSem: Number(cfFromSem) || 2,
+        flatDiscount: Number(cfFlatDiscount) || 0,
+        discountScope: cfDiscountScope,
+        semOverrides: cfSemOverrides,
+      },
+      Boolean(cfSelectedPetitioner.isTfw)
+    );
   }, [cfSelectedPetitioner, cfWaiverPct, cfFromSem, cfFlatDiscount, cfDiscountScope, cfSemOverrides]);
 
   const handleSaveCustomFee = async () => {
@@ -530,9 +593,8 @@ export function AdminLedger({ isFounder = false }) {
           note: cfNote.trim(),
         }),
       });
-      const refreshed = await apiFetch('/api/admin/custom-fees?includePetitioners=1');
+      const refreshed = await apiFetch('/api/admin/custom-fees');
       setCfEntries(refreshed.customFeesList || []);
-      setCfPetitioners(refreshed.petitioners || []);
       setCfTab('LIST');
     } catch (err) {
       setCfError(err.message);
@@ -550,9 +612,8 @@ export function AdminLedger({ isFounder = false }) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ id }),
       });
-      const refreshed = await apiFetch('/api/admin/custom-fees?includePetitioners=1');
+      const refreshed = await apiFetch('/api/admin/custom-fees');
       setCfEntries(refreshed.customFeesList || []);
-      setCfPetitioners(refreshed.petitioners || []);
     } catch (err) {
       setCfError(err.message);
     }
@@ -866,7 +927,7 @@ export function AdminLedger({ isFounder = false }) {
                       <td className="px-4 py-3 text-right" onClick={(e) => e.stopPropagation()}>
                         <button
                           type="button"
-                          onClick={() => deleteClaim(c.uid, c.name)}
+                          onClick={() => deleteClaim(c.id || c.uid, c.name)}
                           title="Delete & reset claim so petitioner can re-submit"
                           className="p-1.5 rounded-lg text-slate-400 hover:text-red-500 hover:bg-red-500/10"
                         >
@@ -1067,83 +1128,29 @@ export function AdminLedger({ isFounder = false }) {
       )}
 
       {/* Admin & Founder Custom Fees / Concession Modal */}
-      {showCustomFeeModal &&
-        createPortal(
-          <div
-            onClick={() => setShowCustomFeeModal(false)}
-            className="no-print fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 pb-[calc(1rem+env(safe-area-inset-bottom,0px))]"
-          >
-            <div
-              onClick={(e) => e.stopPropagation()}
-              className="modal-enter max-w-3xl w-full max-h-[90dvh] overflow-y-auto overscroll-contain bg-white dark:bg-[#0c101a] border border-slate-200 dark:border-slate-800 rounded-xl p-5 sm:p-6 shadow-2xl space-y-4"
-            >
-              <div className="flex items-start justify-between gap-4 border-b border-slate-200 dark:border-slate-800 pb-3">
-                <div>
-                  <h3 className="text-base font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
-                    <SlidersHorizontal className="w-4 h-4 text-violet-500" />
-                    <span>Custom Fee Concessions &amp; Partial Waivers</span>
-                  </h3>
-                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                    Configure partial tuition waivers (e.g. 20% off, 50% off from 3rd Sem) or per-semester Original Fee overrides.
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setShowCustomFeeModal(false)}
-                  aria-label="Close custom fee modal"
-                  className="btn-press p-1.5 rounded-lg border border-slate-200 dark:border-slate-800 text-slate-500 hover:text-slate-900 dark:hover:text-white"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-
-              <div className="flex items-center gap-2 border-b border-slate-200 dark:border-slate-800 pb-2 text-xs font-semibold">
-                <button
-                  type="button"
-                  onClick={() => setCfTab('CONFIGURE')}
-                  className={`px-3 py-1.5 rounded-lg inline-flex items-center gap-1.5 ${
-                    cfTab === 'CONFIGURE'
-                      ? 'bg-saffron-500 text-white'
-                      : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
-                  }`}
-                >
-                  <SlidersHorizontal className="w-3.5 h-3.5" /> Configure Petitioner
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setCfTab('LIST')}
-                  className={`px-3 py-1.5 rounded-lg inline-flex items-center gap-1.5 ${
-                    cfTab === 'LIST'
-                      ? 'bg-saffron-500 text-white'
-                      : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
-                  }`}
-                >
-                  Configured ({cfEntries.length})
-                </button>
-              </div>
-
-              {cfError && (
-                <div className="p-3 rounded-xl bg-red-500/10 border border-red-500/30 text-red-500 text-xs">
-                  {cfError}
-                </div>
-              )}
-
-              {cfLoading ? (
-                <div className="py-10 text-center text-xs text-slate-500 flex items-center justify-center gap-2">
-                  <Loader2 className="w-4 h-4 animate-spin" /> Loading petitioners from registry...
-                </div>
-              ) : cfTab === 'CONFIGURE' ? (
-                <div className="space-y-4">
-                  <div className="relative">
-                    <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                    <input
-                      type="text"
-                      value={cfSearch}
-                      onChange={(e) => setCfSearch(e.target.value)}
-                      placeholder="Search petitioner by name, roll no, email, branch..."
-                      className="w-full pl-9 pr-3 py-2 rounded-xl bg-white dark:bg-navy-900 border border-slate-300 dark:border-slate-700 text-xs sm:text-sm"
-                    />
-                  </div>
+      <AdminOverrideModal
+        open={showCustomFeeModal}
+        onClose={() => setShowCustomFeeModal(false)}
+        title="Custom Fee Concessions & Partial Waivers"
+        subtitle="Configure partial tuition waivers (e.g. 20% off, 50% off from 3rd Sem) or per-semester Original/Revised overrides."
+        icon={SlidersHorizontal}
+        iconClassName="text-violet-500"
+        activeTab={cfTab}
+        onTabChange={setCfTab}
+        tabs={[
+          { id: 'CONFIGURE', label: 'Configure Petitioner', icon: SlidersHorizontal },
+          { id: 'LIST', label: `Configured (${cfEntries.length})` },
+        ]}
+        loading={cfLoading}
+        error={cfError}
+      >
+        {cfTab === 'CONFIGURE' ? (
+          <div className="space-y-4">
+            <PetitionerSearchInput
+              value={cfSearch}
+              onChange={setCfSearch}
+              placeholder="Search petitioner by name, roll no, email, branch..."
+            />
 
                   <div className="border border-slate-200 dark:border-slate-800 rounded-xl max-h-44 overflow-y-auto divide-y divide-slate-200 dark:divide-slate-800">
                     {filteredCfPetitioners.length === 0 ? (
@@ -1200,6 +1207,11 @@ export function AdminLedger({ isFounder = false }) {
 
                   {cfSelectedPetitioner && (
                     <div className="space-y-3 border border-violet-500/30 bg-violet-500/[0.04] rounded-xl p-4">
+                      {cfSelectedPetitioner.isTfw && (
+                        <div className="p-2.5 rounded-lg bg-amber-500/10 border border-amber-500/30 text-amber-800 dark:text-amber-200 text-xs">
+                          <strong>TFW Petitioner:</strong> This student has TFW status, so their baseline uses TFW non-tuition/development fees instead of regular tuition. Percentage tuition waivers do not reduce ₹0 TFW tuition—use per-semester overrides below if custom adjustments are needed.
+                        </div>
+                      )}
                       <div className="text-xs font-bold text-slate-900 dark:text-white">
                         Selected: {cfSelectedPetitioner.name} (
                         {cfSelectedPetitioner.collegeRoll || cfSelectedPetitioner.universityRoll || '-'})
@@ -1389,91 +1401,34 @@ export function AdminLedger({ isFounder = false }) {
                   )}
                 </div>
               )}
-            </div>
-          </div>,
-          document.body
-        )}
+      </AdminOverrideModal>
 
       {/* Admin & Founder Receipt Bypass Modal */}
-      {showBypassModal &&
-        createPortal(
-          <div
-            onClick={() => setShowBypassModal(false)}
-            className="no-print fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 pb-[calc(1rem+env(safe-area-inset-bottom,0px))]"
-          >
-            <div
-              onClick={(e) => e.stopPropagation()}
-              className="modal-enter max-w-3xl w-full max-h-[90dvh] overflow-y-auto overscroll-contain bg-white dark:bg-[#0c101a] border border-slate-200 dark:border-slate-800 rounded-xl p-5 sm:p-6 shadow-2xl space-y-4"
-            >
-              <div className="flex items-start justify-between gap-4 border-b border-slate-200 dark:border-slate-800 pb-3">
-                <div>
-                  <h3 className="text-base font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
-                    <FileCheck2 className="w-4 h-4 text-amber-500" />
-                    <span>Missing Receipt Bypass</span>
-                  </h3>
-                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                    Allow selected petitioners to upload the receipts they have and manually fill the remaining mandatory semester(s).
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setShowBypassModal(false)}
-                  aria-label="Close receipt bypass modal"
-                  className="btn-press p-1.5 rounded-lg border border-slate-200 dark:border-slate-800 text-slate-500 hover:text-slate-900 dark:hover:text-white"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-
-              <div className="flex items-center gap-2 border-b border-slate-200 dark:border-slate-800 pb-2 text-xs font-semibold">
-                <button
-                  type="button"
-                  onClick={() => setBpTab('ADD')}
-                  className={`px-3 py-1.5 rounded-lg inline-flex items-center gap-1.5 ${
-                    bpTab === 'ADD'
-                      ? 'bg-saffron-500 text-white'
-                      : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
-                  }`}
-                >
-                  <UserPlus className="w-3.5 h-3.5" /> Search &amp; Add ({filteredBpPetitioners.length})
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setBpTab('LIST')}
-                  className={`px-3 py-1.5 rounded-lg inline-flex items-center gap-1.5 ${
-                    bpTab === 'LIST'
-                      ? 'bg-saffron-500 text-white'
-                      : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
-                  }`}
-                >
-                  <FileCheck2 className="w-3.5 h-3.5" /> Bypassed ({bpEntries.length})
-                </button>
-              </div>
-
-              {bpError && (
-                <div className="p-3 rounded-xl bg-red-500/10 border border-red-500/30 text-red-500 text-xs">
-                  {bpError}
-                </div>
-              )}
-
-              {bpLoading ? (
-                <div className="py-10 text-center text-xs text-slate-500 flex items-center justify-center gap-2">
-                  <Loader2 className="w-4 h-4 animate-spin" /> Loading petitioners from registry...
-                </div>
-              ) : bpTab === 'ADD' ? (
-                <div className="space-y-3">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <div className="relative flex-1 min-w-[200px]">
-                      <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                      <input
-                        type="text"
-                        value={bpSearch}
-                        onChange={(e) => setBpSearch(e.target.value)}
-                        placeholder="Search petitioner by name, roll no, email, branch..."
-                        className="w-full pl-9 pr-3 py-2 rounded-xl bg-white dark:bg-navy-900 border border-slate-300 dark:border-slate-700 text-xs sm:text-sm"
-                      />
-                    </div>
-                  </div>
+      <AdminOverrideModal
+        open={showBypassModal}
+        onClose={() => setShowBypassModal(false)}
+        title="Missing Receipt Bypass"
+        subtitle="Allow selected petitioners to upload the receipts they have and manually fill the remaining mandatory semester(s)."
+        icon={FileCheck2}
+        iconClassName="text-amber-500"
+        activeTab={bpTab}
+        onTabChange={setBpTab}
+        tabs={[
+          { id: 'ADD', label: `Search & Add (${filteredBpPetitioners.length})`, icon: UserPlus },
+          { id: 'LIST', label: `Bypassed (${bpEntries.length})`, icon: FileCheck2 },
+        ]}
+        loading={bpLoading}
+        error={bpError}
+      >
+        {bpTab === 'ADD' ? (
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <PetitionerSearchInput
+                value={bpSearch}
+                onChange={setBpSearch}
+                placeholder="Search petitioner by name, roll no, email, branch..."
+              />
+            </div>
 
                   <div className="border border-slate-200 dark:border-slate-800 rounded-xl max-h-72 overflow-y-auto divide-y divide-slate-200 dark:divide-slate-800">
                     {filteredBpPetitioners.length === 0 ? (
@@ -1570,91 +1525,33 @@ export function AdminLedger({ isFounder = false }) {
                   )}
                 </div>
               )}
-            </div>
-          </div>,
-          document.body
-        )}
+      </AdminOverrideModal>
 
       {/* Founder-Only Defaulter Whitelist Modal */}
-      {isFounder &&
-        showWhitelistModal &&
-        createPortal(
-          <div
-            onClick={() => setShowWhitelistModal(false)}
-            className="no-print fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 pb-[calc(1rem+env(safe-area-inset-bottom,0px))]"
-          >
-            <div
-              onClick={(e) => e.stopPropagation()}
-              className="modal-enter max-w-3xl w-full max-h-[90dvh] overflow-y-auto overscroll-contain bg-white dark:bg-[#0c101a] border border-slate-200 dark:border-slate-800 rounded-xl p-5 sm:p-6 shadow-2xl space-y-4"
-            >
-              <div className="flex items-start justify-between gap-4 border-b border-slate-200 dark:border-slate-800 pb-3">
-                <div>
-                  <h3 className="text-base font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
-                    <ShieldCheck className="w-4 h-4 text-indigo-500" />
-                    <span>Defaulter Calculator Whitelist</span>
-                  </h3>
-                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                    Founder-only override: allow selected petitioners with pending dues to access &amp; submit the fee calculator.
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setShowWhitelistModal(false)}
-                  aria-label="Close whitelist modal"
-                  className="btn-press p-1.5 rounded-lg border border-slate-200 dark:border-slate-800 text-slate-500 hover:text-slate-900 dark:hover:text-white"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-
-              <div className="flex items-center gap-2 border-b border-slate-200 dark:border-slate-800 pb-2 text-xs font-semibold">
-                <button
-                  type="button"
-                  onClick={() => setWlTab('ADD')}
-                  className={`px-3 py-1.5 rounded-lg inline-flex items-center gap-1.5 ${
-                    wlTab === 'ADD'
-                      ? 'bg-saffron-500 text-white'
-                      : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
-                  }`}
-                >
-                  <UserPlus className="w-3.5 h-3.5" /> Search &amp; Add ({filteredDefaulters.length})
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setWlTab('LIST')}
-                  className={`px-3 py-1.5 rounded-lg inline-flex items-center gap-1.5 ${
-                    wlTab === 'LIST'
-                      ? 'bg-saffron-500 text-white'
-                      : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
-                  }`}
-                >
-                  <ShieldCheck className="w-3.5 h-3.5" /> Whitelisted ({whitelistEntries.length})
-                </button>
-              </div>
-
-              {wlError && (
-                <div className="p-3 rounded-xl bg-red-500/10 border border-red-500/30 text-red-500 text-xs">
-                  {wlError}
-                </div>
-              )}
-
-              {wlLoading ? (
-                <div className="py-10 text-center text-xs text-slate-500 flex items-center justify-center gap-2">
-                  <Loader2 className="w-4 h-4 animate-spin" /> Loading petitioners from registry...
-                </div>
-              ) : wlTab === 'ADD' ? (
-                <div className="space-y-3">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <div className="relative flex-1 min-w-[200px]">
-                      <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                      <input
-                        type="text"
-                        value={wlSearch}
-                        onChange={(e) => setWlSearch(e.target.value)}
-                        placeholder="Search defaulter by name, roll no, email, branch..."
-                        className="w-full pl-9 pr-3 py-2 rounded-xl bg-white dark:bg-navy-900 border border-slate-300 dark:border-slate-700 text-xs sm:text-sm"
-                      />
-                    </div>
+      <AdminOverrideModal
+        open={isFounder && showWhitelistModal}
+        onClose={() => setShowWhitelistModal(false)}
+        title="Defaulter Calculator Whitelist"
+        subtitle="Founder-only override: allow selected petitioners with pending dues to access & submit the fee calculator."
+        icon={ShieldCheck}
+        iconClassName="text-indigo-500"
+        activeTab={wlTab}
+        onTabChange={setWlTab}
+        tabs={[
+          { id: 'ADD', label: `Search & Add (${filteredDefaulters.length})`, icon: UserPlus },
+          { id: 'LIST', label: `Whitelisted (${whitelistEntries.length})`, icon: ShieldCheck },
+        ]}
+        loading={wlLoading}
+        error={wlError}
+      >
+        {wlTab === 'ADD' ? (
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <PetitionerSearchInput
+                value={wlSearch}
+                onChange={setWlSearch}
+                placeholder="Search defaulter by name, roll no, email, branch..."
+              />
                     <button
                       type="button"
                       onClick={() => {
@@ -1773,10 +1670,7 @@ export function AdminLedger({ isFounder = false }) {
                   )}
                 </div>
               )}
-            </div>
-          </div>,
-          document.body
-        )}
+      </AdminOverrideModal>
 
       {/* Export CSV Column Selector Modal */}
       {showCsvModal &&

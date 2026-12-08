@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { onAuthStateChanged, signOut } from 'firebase/auth';
-import { LogOut, Moon, Sun, Scale, Shield, Calculator } from 'lucide-react';
+import { LogOut, Moon, Sun, Scale, Shield, Calculator, AlertTriangle, RefreshCw } from 'lucide-react';
 import { auth, isFirebaseConfigured } from './firebase.js';
 import {
   evaluatePetitionerEligibility,
@@ -22,6 +22,8 @@ export default function App() {
   const [existingClaim, setExistingClaim] = useState(null);
   const [receiptBypass, setReceiptBypass] = useState({ bypassed: false, reason: '' });
   const [customFeeProfile, setCustomFeeProfile] = useState(null);
+  const [statusCheckError, setStatusCheckError] = useState('');
+  const [retryingStatus, setRetryingStatus] = useState(false);
   const [tab, setTab] = useState('calculator');
 
   const toggleTheme = () => {
@@ -34,6 +36,48 @@ export default function App() {
     });
   };
 
+  const fetchOverrideStatus = async (user, baseEval) => {
+    const token = await user.getIdToken();
+    const res = await fetch('/api/claims/whitelist-status', {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (!res.ok) {
+      throw new Error('Could not verify your custom fee / override status with the server.');
+    }
+    const wl = await res.json();
+    let nextEval = baseEval;
+    if (!baseEval.eligible && wl.whitelisted) {
+      nextEval = {
+        ...baseEval,
+        eligible: true,
+        whitelisted: true,
+        whitelistReason: wl.entry?.reason || '',
+      };
+    }
+    const bypassInfo = wl.receiptBypass
+      ? { bypassed: true, reason: wl.receiptBypassEntry?.reason || '' }
+      : { bypassed: false, reason: '' };
+    const customFeeInfo = wl.customFeeProfile || null;
+    return { nextEval, bypassInfo, customFeeInfo };
+  };
+
+  const handleRetryStatusCheck = async () => {
+    if (!firebaseUser || retryingStatus) return;
+    setRetryingStatus(true);
+    setStatusCheckError('');
+    try {
+      const baseEval = evaluatePetitionerEligibility(petitioner);
+      const { nextEval, bypassInfo, customFeeInfo } = await fetchOverrideStatus(firebaseUser, baseEval);
+      setEligibility(nextEval);
+      setReceiptBypass(bypassInfo);
+      setCustomFeeProfile(customFeeInfo);
+    } catch (err) {
+      setStatusCheckError(err?.message || 'Could not verify override status. Please retry.');
+    } finally {
+      setRetryingStatus(false);
+    }
+  };
+
   useEffect(() => {
     if (!isFirebaseConfigured) {
       setAuthLoading(false);
@@ -41,6 +85,7 @@ export default function App() {
     }
     return onAuthStateChanged(auth, async (user) => {
       setFirebaseUser(user);
+      setStatusCheckError('');
       if (!user) {
         setPetitioner(null);
         setEligibility(null);
@@ -60,32 +105,14 @@ export default function App() {
         let customFeeInfo = null;
         if (!evalResult.eligible || !claim || claim.hasCustomFees) {
           try {
-            const token = await user.getIdToken();
-            const res = await fetch('/api/claims/whitelist-status', {
-              headers: { Authorization: `Bearer ${token}` },
-            });
-            if (res.ok) {
-              const wl = await res.json();
-              if (!evalResult.eligible && wl.whitelisted) {
-                evalResult = {
-                  ...evalResult,
-                  eligible: true,
-                  whitelisted: true,
-                  whitelistReason: wl.entry?.reason || '',
-                };
-              }
-              if (wl.receiptBypass) {
-                bypassInfo = {
-                  bypassed: true,
-                  reason: wl.receiptBypassEntry?.reason || '',
-                };
-              }
-              if (wl.customFeeProfile) {
-                customFeeInfo = wl.customFeeProfile;
-              }
-            }
-          } catch {
-            // keep defaults if status check fails
+            const status = await fetchOverrideStatus(user, evalResult);
+            evalResult = status.nextEval;
+            bypassInfo = status.bypassInfo;
+            customFeeInfo = status.customFeeInfo;
+          } catch (err) {
+            setStatusCheckError(
+              err?.message || 'Could not verify your custom fee / override status. Please retry before submitting.'
+            );
           }
         }
         setEligibility(evalResult);
@@ -103,7 +130,7 @@ export default function App() {
     (typeof window !== 'undefined' &&
       new URLSearchParams(window.location.search).get('maintenance') === '1');
 
-  const role = resolveAdminRole(petitioner);
+  const role = resolveAdminRole(petitioner, firebaseUser);
   const isAdmin = role === 'founder' || role === 'admin';
 
   return (
@@ -212,6 +239,23 @@ export default function App() {
           <AdminLedger isFounder={role === 'founder'} />
         ) : (
           <>
+            {statusCheckError && (
+              <div className="no-print mb-4 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+                <div className="flex items-start gap-2.5 text-amber-800 dark:text-amber-200">
+                  <AlertTriangle className="w-4 h-4 text-amber-500 shrink-0 mt-0.5" />
+                  <span>{statusCheckError}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleRetryStatusCheck}
+                  disabled={retryingStatus}
+                  className="btn-press px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-semibold inline-flex items-center gap-1.5 shrink-0 disabled:opacity-60"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${retryingStatus ? 'animate-spin' : ''}`} />
+                  {retryingStatus ? 'Retrying...' : 'Retry Check'}
+                </button>
+              </div>
+            )}
             <EligibilityBanner eligibility={eligibility} />
             {eligibility?.eligible && petitioner && (
               <RefundCalculator
@@ -221,6 +265,7 @@ export default function App() {
                 receiptBypass={receiptBypass.bypassed}
                 receiptBypassReason={receiptBypass.reason}
                 customFeeProfile={customFeeProfile}
+                statusCheckError={statusCheckError}
                 onClaimSaved={(claim) => setExistingClaim(claim)}
               />
             )}

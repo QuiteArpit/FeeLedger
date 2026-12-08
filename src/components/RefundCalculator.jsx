@@ -40,6 +40,7 @@ export function RefundCalculator({
   receiptBypass = false,
   receiptBypassReason = '',
   customFeeProfile = null,
+  statusCheckError = '',
 }) {
   const isLocked = Boolean(existingClaim);
 
@@ -60,7 +61,7 @@ export function RefundCalculator({
   );
   const customFees = useMemo(() => {
     if (customFeeProfile) {
-      return computeCustomSemesterFees(detectedGroup, customFeeProfile);
+      return computeCustomSemesterFees(detectedGroup, customFeeProfile, isTfw);
     }
     if (existingClaim?.hasCustomFees && Array.isArray(existingClaim?.breakdown)) {
       const map = {};
@@ -75,7 +76,7 @@ export function RefundCalculator({
       return Object.keys(map).length > 0 ? map : null;
     }
     return null;
-  }, [detectedGroup, customFeeProfile, existingClaim]);
+  }, [detectedGroup, customFeeProfile, existingClaim, isTfw]);
   const customFeeNote = existingClaim?.customFeeNote || customFeeProfile?.note || '';
   const hasCustomFees = Boolean(existingClaim?.hasCustomFees || customFees);
   const [inputs, setInputs] = useState(() => {
@@ -88,9 +89,10 @@ export function RefundCalculator({
         arrearPaid: b.arrearPaid || 0,
       }));
     }
+    const initTfw = Boolean(existingClaim?.isTfw ?? isTfwPetitioner(petitioner));
     return buildDefaultSemesterInputs(detectedGroup, {
-      isTfw: Boolean(existingClaim?.isTfw ?? isTfwPetitioner(petitioner)),
-      customFees: customFeeProfile ? computeCustomSemesterFees(detectedGroup, customFeeProfile) : null,
+      isTfw: initTfw,
+      customFees: customFeeProfile ? computeCustomSemesterFees(detectedGroup, customFeeProfile, initTfw) : null,
     });
   });
 
@@ -100,6 +102,7 @@ export function RefundCalculator({
   const [verifiedSems, setVerifiedSems] = useState(
     () => existingClaim?.verifiedReceipts || {}
   );
+  const [duplicateQueue, setDuplicateQueue] = useState([]);
 
   // Edit-after-parse & receipt-bypass state
   const [isEditing, setIsEditing] = useState(false);
@@ -150,10 +153,12 @@ export function RefundCalculator({
     prevAllParsedRef.current = allRequiredParsed;
   }, [allRequiredParsed, isLocked]);
 
-  const summary = useMemo(
-    () => calculateRefundSummary(branchGroup, inputs, { isTfw, customFees, customFeeNote }),
-    [branchGroup, inputs, isTfw, customFees, customFeeNote]
-  );
+  const summary = useMemo(() => {
+    if (isLocked && Array.isArray(existingClaim?.breakdown) && existingClaim.breakdown.length > 0) {
+      return existingClaim;
+    }
+    return calculateRefundSummary(branchGroup, inputs, { isTfw, customFees, customFeeNote });
+  }, [isLocked, existingClaim, branchGroup, inputs, isTfw, customFees, customFeeNote]);
 
   const editDiff = useMemo(
     () => computeEditDiff(summary.breakdown, verifiedSems),
@@ -187,7 +192,8 @@ export function RefundCalculator({
       })
     );
     setEditReason('');
-    setIsEditing(false);
+    setManualFilledSems({});
+    setIsEditing(receiptBypass && bypassContinued);
   };
 
   const updateRow = (sem, patch) => {
@@ -207,6 +213,80 @@ export function RefundCalculator({
     );
   };
 
+  const applyParsedReceipt = (parsed, mode = 'replace') => {
+    const fees = getSemesterFees(branchGroup, isTfw, customFees);
+    const allocMap = new Map(parsed.allocations.map((a) => [a.sem, a]));
+
+    setVerifiedSems((prev) => {
+      const next = { ...prev };
+      for (const alloc of parsed.allocations) {
+        const existing = prev[alloc.sem];
+        if (mode === 'sum' && existing) {
+          const totalAcademic = (Number(existing.academicPaid) || 0) + (Number(alloc.academicPaid) || 0);
+          const totalFine = (Number(existing.finePaid) || 0) + (Number(alloc.finePaid) || 0);
+          const totalArrear = (Number(existing.arrearPaid) || 0) + (Number(alloc.arrearPaid) || 0);
+          const master = fees[alloc.sem] || fees[7];
+          const combinedStatus =
+            totalAcademic <= master.original ? PAYMENT_STATUS.PAID_ORIGINAL : PAYMENT_STATUS.PAID_REVISED;
+          const mergedNos = [existing.receiptNo, parsed.receiptNo].filter(Boolean);
+          next[alloc.sem] = {
+            receiptNo: [...new Set(mergedNos)].join(', '),
+            status: combinedStatus,
+            hostelExcluded: (Number(existing.hostelExcluded) || 0) + (Number(parsed.hostelExcluded) || 0),
+            academicPaid: totalAcademic,
+            finePaid: totalFine,
+            arrearPaid: totalArrear,
+            fromCombined:
+              existing.fromCombined ||
+              (parsed.isCombined ? `${parsed.startSem} to ${parsed.endSem}` : null),
+          };
+        } else {
+          next[alloc.sem] = {
+            receiptNo: parsed.receiptNo,
+            status: alloc.status,
+            hostelExcluded: parsed.hostelExcluded,
+            academicPaid: alloc.academicPaid,
+            finePaid: alloc.finePaid,
+            arrearPaid: alloc.arrearPaid || 0,
+            fromCombined: parsed.isCombined ? `${parsed.startSem} to ${parsed.endSem}` : null,
+          };
+        }
+      }
+      return next;
+    });
+
+    setInputs((prev) =>
+      prev.map((row) => {
+        const alloc = allocMap.get(row.sem);
+        if (!alloc) return row;
+        if (mode === 'sum') {
+          const existing = verifiedSems[row.sem];
+          if (existing) {
+            const totalAcademic = (Number(existing.academicPaid) || 0) + (Number(alloc.academicPaid) || 0);
+            const totalFine = (Number(existing.finePaid) || 0) + (Number(alloc.finePaid) || 0);
+            const totalArrear = (Number(existing.arrearPaid) || 0) + (Number(alloc.arrearPaid) || 0);
+            const master = fees[row.sem] || fees[7];
+            return {
+              ...row,
+              status:
+                totalAcademic <= master.original ? PAYMENT_STATUS.PAID_ORIGINAL : PAYMENT_STATUS.PAID_REVISED,
+              actualPaid: totalAcademic,
+              finePaid: totalFine,
+              arrearPaid: totalArrear,
+            };
+          }
+        }
+        return {
+          ...row,
+          status: alloc.status,
+          actualPaid: alloc.academicPaid,
+          finePaid: alloc.finePaid,
+          arrearPaid: alloc.arrearPaid || 0,
+        };
+      })
+    );
+  };
+
   const handleReceiptUpload = async (e) => {
     const files = Array.from(e.target.files || []);
     if (files.length === 0 || parsingReceipts) return;
@@ -214,6 +294,8 @@ export function RefundCalculator({
     setParsingReceipts(true);
     setSubmitError('');
     const newLogs = [];
+    const queuedDuplicates = [];
+    const workingVerified = { ...verifiedSems };
     const petRolls = [petitioner.collegeRoll, petitioner.universityRoll, petitioner.rollNo]
       .filter(Boolean)
       .map((r) => String(r).trim());
@@ -230,36 +312,31 @@ export function RefundCalculator({
           );
         }
 
-        const allocMap = new Map(parsed.allocations.map((a) => [a.sem, a]));
-        setInputs((prev) =>
-          prev.map((row) => {
-            const alloc = allocMap.get(row.sem);
-            return alloc
-              ? {
-                  ...row,
-                  status: alloc.status,
-                  actualPaid: alloc.academicPaid,
-                  finePaid: alloc.finePaid,
-                  arrearPaid: alloc.arrearPaid || 0,
-                }
-              : row;
-          })
-        );
-        setVerifiedSems((prev) => {
-          const next = { ...prev };
-          for (const alloc of parsed.allocations) {
-            next[alloc.sem] = {
-              receiptNo: parsed.receiptNo,
-              status: alloc.status,
-              hostelExcluded: parsed.hostelExcluded,
-              academicPaid: alloc.academicPaid,
-              finePaid: alloc.finePaid,
-              arrearPaid: alloc.arrearPaid || 0,
-              fromCombined: parsed.isCombined ? `${parsed.startSem} to ${parsed.endSem}` : null,
-            };
-          }
-          return next;
-        });
+        const conflicts = parsed.allocations
+          .filter((a) => Boolean(workingVerified[a.sem]))
+          .map((a) => ({
+            sem: a.sem,
+            existing: workingVerified[a.sem],
+            incoming: a,
+          }));
+
+        if (conflicts.length > 0) {
+          queuedDuplicates.push({ fileName: file.name, parsed, conflicts });
+          continue;
+        }
+
+        for (const alloc of parsed.allocations) {
+          workingVerified[alloc.sem] = {
+            receiptNo: parsed.receiptNo,
+            status: alloc.status,
+            hostelExcluded: parsed.hostelExcluded,
+            academicPaid: alloc.academicPaid,
+            finePaid: alloc.finePaid,
+            arrearPaid: alloc.arrearPaid || 0,
+            fromCombined: parsed.isCombined ? `${parsed.startSem} to ${parsed.endSem}` : null,
+          };
+        }
+        applyParsedReceipt(parsed, 'replace');
 
         const semDesc = parsed.allocations
           .map((a) => `Sem ${a.sem}: ${inr(a.academicPaid)}`)
@@ -279,14 +356,56 @@ export function RefundCalculator({
       }
     }
 
-    setReceiptLogs((prev) => [...newLogs, ...prev].slice(0, 12));
+    if (queuedDuplicates.length > 0) {
+      setDuplicateQueue((prev) => [...prev, ...queuedDuplicates]);
+    }
+    if (newLogs.length > 0) {
+      setReceiptLogs((prev) => [...newLogs, ...prev].slice(0, 12));
+    }
     setParsingReceipts(false);
     e.target.value = '';
+  };
+
+  const handleDuplicateDecision = (action) => {
+    const current = duplicateQueue[0];
+    if (!current) return;
+    if (action === 'sum') {
+      applyParsedReceipt(current.parsed, 'sum');
+      const semList = current.conflicts.map((c) => `Sem ${c.sem}`).join(', ');
+      setReceiptLogs((prev) =>
+        [
+          {
+            ok: true,
+            file: current.fileName,
+            msg: `Summed into existing ${semList} (${inr(current.parsed.totalAcademicOnReceipt)} Academic added)`,
+          },
+          ...prev,
+        ].slice(0, 12)
+      );
+    } else {
+      const semList = current.conflicts.map((c) => `Sem ${c.sem}`).join(', ');
+      setReceiptLogs((prev) =>
+        [
+          {
+            ok: false,
+            file: current.fileName,
+            msg: `Skipped duplicate receipt for ${semList} (kept existing amount)`,
+          },
+          ...prev,
+        ].slice(0, 12)
+      );
+    }
+    setDuplicateQueue((prev) => prev.slice(1));
   };
 
   const handleSubmit = (e) => {
     e.preventDefault();
     setSubmitError('');
+
+    if (statusCheckError) {
+      setSubmitError(statusCheckError);
+      return;
+    }
 
     if (receiptBypass && missingRequiredSems.length > 0) {
       const unfilled = missingRequiredSems.filter((s) => !manualFilledSems[s]);
@@ -1049,7 +1168,7 @@ export function RefundCalculator({
 
               <button
                 type="submit"
-                disabled={submitting}
+                disabled={submitting || Boolean(statusCheckError)}
                 className="px-5 py-2.5 rounded-xl bg-saffron-500 hover:bg-saffron-600 disabled:opacity-60 text-white text-sm font-semibold inline-flex items-center justify-center gap-2 shrink-0 shadow-lg shadow-saffron-500/20"
               >
                 <Send className="w-4 h-4" />
@@ -1145,6 +1264,69 @@ export function RefundCalculator({
                   className="btn-press px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-semibold"
                 >
                   Enable Editing
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
+
+      {duplicateQueue.length > 0 &&
+        createPortal(
+          <div className="no-print fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+            <div className="bg-white dark:bg-[#0c101a] border border-slate-200 dark:border-slate-800 rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-4">
+              <div className="flex items-start gap-3">
+                <div className="p-2 rounded-xl bg-amber-500/15 text-amber-500 shrink-0">
+                  <AlertCircle className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="font-bold text-slate-900 dark:text-white text-base">
+                    Duplicate Semester Receipt Detected
+                  </h3>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                    <strong>{duplicateQueue[0].fileName}</strong> contains a semester that is already verified. Choose whether to skip it or sum both receipts together.
+                  </p>
+                </div>
+              </div>
+
+              <div className="space-y-2 max-h-48 overflow-y-auto">
+                {duplicateQueue[0].conflicts.map((c) => (
+                  <div
+                    key={c.sem}
+                    className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#07080d] p-3 text-xs space-y-1"
+                  >
+                    <div className="font-bold text-slate-900 dark:text-white">
+                      {c.sem}
+                      {c.sem === 2 ? 'nd' : c.sem === 3 ? 'rd' : 'th'} Semester
+                    </div>
+                    <div className="text-slate-600 dark:text-slate-400 tabular-nums">
+                      Existing: <strong>{inr(c.existing.academicPaid)}</strong>
+                      {c.existing.receiptNo ? ` (Receipt ${c.existing.receiptNo})` : ''}
+                    </div>
+                    <div className="text-saffron-600 dark:text-saffron-400 tabular-nums">
+                      New PDF: <strong>{inr(c.incoming.academicPaid)}</strong>
+                      {duplicateQueue[0].parsed.receiptNo
+                        ? ` (Receipt ${duplicateQueue[0].parsed.receiptNo})`
+                        : ''}
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              <div className="flex justify-end gap-2.5 pt-2">
+                <button
+                  type="button"
+                  onClick={() => handleDuplicateDecision('skip')}
+                  className="btn-press px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-semibold"
+                >
+                  Skip This PDF
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleDuplicateDecision('sum')}
+                  className="btn-press px-4 py-2 rounded-xl bg-saffron-500 hover:bg-saffron-600 text-white text-xs font-semibold"
+                >
+                  Sum Amounts
                 </button>
               </div>
             </div>

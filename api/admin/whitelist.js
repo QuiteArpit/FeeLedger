@@ -1,9 +1,10 @@
 import { evaluatePetitionerEligibility } from '../../src/constants/eligibility.js';
 import {
-  getActiveUserCollections,
   getAdminServices,
   isFounderUser,
+  loadAllPetitioners,
   loadPetitionerByUid,
+  normalizePetitionerRecord,
   verifyBearerToken,
 } from '../_lib/firebaseAdmin.js';
 
@@ -41,54 +42,25 @@ export default async function handler(req, res) {
         whitelist.map((w) => String(w.email || '').trim().toLowerCase()).filter(Boolean)
       );
 
-      const cols = await getActiveUserCollections(db);
-      const snaps = await Promise.all(
-        cols.map((col) =>
-          db
-            .collection(col)
-            .get()
-            .then((snap) => ({ col, snap }))
-            .catch(() => null)
-        )
-      );
-
-      const seenIds = new Set();
+      const allPetitioners = await loadAllPetitioners(db);
       const defaulters = [];
-      for (const entry of snaps) {
-        if (!entry?.snap) continue;
-        for (const d of entry.snap.docs) {
-          if (seenIds.has(d.id)) continue;
-          seenIds.add(d.id);
-          const data = { id: d.id, collectionName: entry.col, ...d.data() };
-          const evalRes = evaluatePetitionerEligibility(data);
-          if (evalRes.eligible) continue;
+      for (const data of allPetitioners) {
+        const evalRes = evaluatePetitionerEligibility(data);
+        if (evalRes.eligible) continue;
 
-          const email = String(
-            data.email || data.Email || data['Contact Email'] || data.authEmail || ''
-          ).trim();
-          const uid = String(data.uid || d.id);
-          const alreadyWhitelisted =
-            whitelistedIds.has(d.id) ||
-            whitelistedIds.has(uid) ||
-            whitelistedUids.has(uid) ||
-            (email && whitelistedEmails.has(email.toLowerCase()));
+        const base = normalizePetitionerRecord(data);
+        const alreadyWhitelisted =
+          whitelistedIds.has(base.id) ||
+          whitelistedIds.has(base.uid) ||
+          whitelistedUids.has(base.uid) ||
+          (base.email && whitelistedEmails.has(base.email.toLowerCase()));
 
-          defaulters.push({
-            id: d.id,
-            uid,
-            name: data.fullName || data.name || 'Petitioner',
-            email,
-            collegeRoll: String(data.collegeRoll || ''),
-            universityRoll: String(data.universityRoll || data.rollNo || ''),
-            department: String(data.department || data.dept || data.branch || ''),
-            petitionGroup: String(
-              data.group || data.phase || data.petitionNumber || data.collectionName || ''
-            ),
-            netDue: evalRes.netDue,
-            eligibilityReason: evalRes.reason || '',
-            alreadyWhitelisted: Boolean(alreadyWhitelisted),
-          });
-        }
+        defaulters.push({
+          ...base,
+          netDue: evalRes.netDue,
+          eligibilityReason: evalRes.reason || '',
+          alreadyWhitelisted: Boolean(alreadyWhitelisted),
+        });
       }
 
       defaulters.sort((a, b) => a.name.localeCompare(b.name));
