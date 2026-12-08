@@ -121,7 +121,7 @@ export default async function handler(req, res) {
         ? await findCustomFeeEntry(db, { uid: decoded.uid, docId: userRecord.id, email })
         : null;
     const customFees = customFeeEntry
-      ? computeCustomSemesterFees(branchGroup, customFeeEntry)
+      ? computeCustomSemesterFees(branchGroup, customFeeEntry, isTfw)
       : null;
     const customFeeNote = customFeeEntry?.note || '';
     const summary = calculateRefundSummary(branchGroup, semesterInputs, {
@@ -139,6 +139,12 @@ export default async function handler(req, res) {
         : null;
     const receiptBypassOverride = Boolean(bypassEntry);
     const missingRequiredReceipts = [2, 3, 4, 5, 6].some((s) => !verifiedReceipts?.[s]);
+    if (missingRequiredReceipts && !receiptBypassOverride) {
+      return res.status(400).json({
+        error: 'Receipts for Semesters 2 to 6 are required before submitting.',
+      });
+    }
+
     const actuallyEdited =
       editDiff.list.length > 0 ||
       exceedsUnverifiedRevised ||

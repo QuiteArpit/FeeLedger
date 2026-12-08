@@ -10,6 +10,7 @@ const mockFindWhitelistEntry = vi.fn();
 const mockFindReceiptBypassEntry = vi.fn();
 const mockFindCustomFeeEntry = vi.fn();
 const mockGetActiveUserCollections = vi.fn();
+const mockLoadAllPetitioners = vi.fn();
 
 vi.mock('../_lib/firebaseAdmin.js', () => ({
   getAdminServices: (...args) => mockGetAdminServices(...args),
@@ -21,11 +22,31 @@ vi.mock('../_lib/firebaseAdmin.js', () => ({
   findReceiptBypassEntry: (...args) => mockFindReceiptBypassEntry(...args),
   findCustomFeeEntry: (...args) => mockFindCustomFeeEntry(...args),
   getActiveUserCollections: (...args) => mockGetActiveUserCollections(...args),
+  loadAllPetitioners: (...args) => mockLoadAllPetitioners(...args),
+  normalizePetitionerRecord: (data = {}) => ({
+    id: data.id,
+    uid: String(data.uid || data.id || ''),
+    name: data.fullName || data.name || 'Petitioner',
+    email: String(
+      data.email || data.Email || data['Contact Email'] || data.authEmail || ''
+    ).trim(),
+    phone: String(data.phone || data.contactNo || data.mobile || ''),
+    collegeRoll: String(data.collegeRoll || ''),
+    universityRoll: String(data.universityRoll || data.rollNo || ''),
+    department: String(data.department || data.dept || data.branch || ''),
+    petitionGroup: String(
+      data.group || data.phase || data.petitionNumber || data.collectionName || ''
+    ),
+    caseSerialNumber: data.caseSerialNumber || data.serialNumber || '',
+  }),
 }));
 
 import submitHandler, { sanitizeVerifiedReceipts, validateBankDetails } from './submit.js';
-import adminHandler from '../admin/claims.js';
+import adminHandler, { enrichClaimsWithPetitionerInfo } from '../admin/claims.js';
 import whitelistHandler from '../admin/whitelist.js';
+import customFeesHandler from '../admin/custom-fees.js';
+import receiptBypassHandler from '../admin/receipt-bypass.js';
+import whitelistStatusHandler from './whitelist-status.js';
 
 function createRes() {
   const res = {
@@ -52,6 +73,22 @@ const VALID_BANK = {
   branch: 'Durgapur',
   accountType: 'Savings',
 };
+
+const VALID_RECEIPTS = {
+  2: { status: 'PAID_REVISED', academicPaid: 72025, finePaid: 0, arrearPaid: 0 },
+  3: { status: 'PAID_REVISED', academicPaid: 72025, finePaid: 0, arrearPaid: 0 },
+  4: { status: 'PAID_REVISED', academicPaid: 72025, finePaid: 0, arrearPaid: 0 },
+  5: { status: 'PAID_REVISED', academicPaid: 74025, finePaid: 0, arrearPaid: 0 },
+  6: { status: 'PAID_REVISED', academicPaid: 72025, finePaid: 0, arrearPaid: 0 },
+};
+
+const VALID_SEMESTER_INPUTS = [
+  { sem: 2, status: 'PAID_REVISED', actualPaid: 72025, finePaid: 0, arrearPaid: 0 },
+  { sem: 3, status: 'PAID_REVISED', actualPaid: 72025, finePaid: 0, arrearPaid: 0 },
+  { sem: 4, status: 'PAID_REVISED', actualPaid: 72025, finePaid: 0, arrearPaid: 0 },
+  { sem: 5, status: 'PAID_REVISED', actualPaid: 74025, finePaid: 0, arrearPaid: 0 },
+  { sem: 6, status: 'PAID_REVISED', actualPaid: 72025, finePaid: 0, arrearPaid: 0 },
+];
 
 describe('validateBankDetails', () => {
   it('accepts valid bank details and uppercases IFSC', () => {
@@ -105,10 +142,15 @@ describe('POST /api/claims/submit', () => {
         wasEdited: false,
         editReason: '',
         verifiedReceipts: {
+          ...VALID_RECEIPTS,
           2: { status: 'PAID_REVISED', academicPaid: 72025, finePaid: 0, arrearPaid: 0 },
         },
         semesterInputs: [
           { sem: 2, status: 'PAID_REVISED', actualPaid: 80000, finePaid: 0, arrearPaid: 0 },
+          { sem: 3, status: 'PAID_REVISED', actualPaid: 72025, finePaid: 0, arrearPaid: 0 },
+          { sem: 4, status: 'PAID_REVISED', actualPaid: 72025, finePaid: 0, arrearPaid: 0 },
+          { sem: 5, status: 'PAID_REVISED', actualPaid: 74025, finePaid: 0, arrearPaid: 0 },
+          { sem: 6, status: 'PAID_REVISED', actualPaid: 72025, finePaid: 0, arrearPaid: 0 },
         ],
       },
     };
@@ -132,9 +174,14 @@ describe('POST /api/claims/submit', () => {
         wasEdited: false,
         editReason: '',
         verifiedReceipts: {
+          ...VALID_RECEIPTS,
           6: { status: 'PAID_REVISED', academicPaid: 74025, finePaid: 0, arrearPaid: 0 },
         },
         semesterInputs: [
+          { sem: 2, status: 'PAID_REVISED', actualPaid: 72025, finePaid: 0, arrearPaid: 0 },
+          { sem: 3, status: 'PAID_REVISED', actualPaid: 72025, finePaid: 0, arrearPaid: 0 },
+          { sem: 4, status: 'PAID_REVISED', actualPaid: 72025, finePaid: 0, arrearPaid: 0 },
+          { sem: 5, status: 'PAID_REVISED', actualPaid: 74025, finePaid: 0, arrearPaid: 0 },
           { sem: 6, status: 'PAID_REVISED', actualPaid: 74025, finePaid: 0, arrearPaid: 0 },
         ],
       },
@@ -156,7 +203,8 @@ describe('POST /api/claims/submit', () => {
       method: 'POST',
       body: {
         bankDetails: VALID_BANK,
-        semesterInputs: [],
+        verifiedReceipts: VALID_RECEIPTS,
+        semesterInputs: VALID_SEMESTER_INPUTS,
       },
     };
     const res = createRes();
@@ -179,6 +227,13 @@ describe('POST /api/claims/submit', () => {
       method: 'POST',
       body: {
         bankDetails: VALID_BANK,
+        verifiedReceipts: {
+          2: { status: 'PAID_REVISED', academicPaid: 11525, finePaid: 0, arrearPaid: 0 },
+          3: { status: 'PAID_ORIGINAL', academicPaid: 2450, finePaid: 0, arrearPaid: 0 },
+          4: { status: 'PAID_ORIGINAL', academicPaid: 2450, finePaid: 5000, arrearPaid: 0 },
+          5: { status: 'PAID_ORIGINAL', academicPaid: 4450, finePaid: 2000, arrearPaid: 0 },
+          6: { status: 'PAID_REVISED', academicPaid: 11525, finePaid: 0, arrearPaid: 0 },
+        },
         semesterInputs: [
           { sem: 2, status: 'PAID_REVISED', actualPaid: 11525, finePaid: 0, arrearPaid: 0 },
           { sem: 3, status: 'PAID_ORIGINAL', actualPaid: 2450, finePaid: 0, arrearPaid: 0 },
@@ -263,7 +318,13 @@ describe('Defaulter Whitelist access & override', () => {
     mockFindWhitelistEntry.mockResolvedValueOnce({ id: 'u_def', reason: 'Approved' });
     mockCreate.mockResolvedValue({});
     const res200 = createRes();
-    await submitHandler({ method: 'POST', body: { bankDetails: VALID_BANK, semesterInputs: [] } }, res200);
+    await submitHandler(
+      {
+        method: 'POST',
+        body: { bankDetails: VALID_BANK, verifiedReceipts: VALID_RECEIPTS, semesterInputs: VALID_SEMESTER_INPUTS },
+      },
+      res200
+    );
     expect(res200.statusCode).toBe(200);
     expect(res200.body.claim.whitelistedOverride).toBe(true);
   });
@@ -336,7 +397,7 @@ describe('Defaulter Whitelist access & override', () => {
       department: 'CSE',
       collections: {},
     });
-    mockFindReceiptBypassEntry.mockResolvedValueOnce(null);
+    mockFindReceiptBypassEntry.mockResolvedValueOnce({ id: 'u_cf', reason: 'test' });
     mockFindCustomFeeEntry.mockResolvedValueOnce({
       waiverPct: 20,
       fromSem: 2,
@@ -350,7 +411,10 @@ describe('Defaulter Whitelist access & override', () => {
         method: 'POST',
         body: {
           bankDetails: VALID_BANK,
-          verifiedReceipts: { 2: { status: 'PAID_REVISED', academicPaid: 59925 } },
+          verifiedReceipts: {
+            2: { status: 'PAID_REVISED', academicPaid: 59925, finePaid: 0, arrearPaid: 0 },
+          },
+          editReason: 'test',
           semesterInputs: [
             { sem: 2, status: 'PAID_REVISED', actualPaid: 59925, finePaid: 0 },
             { sem: 7, status: 'NOT_PAID', actualPaid: 0, finePaid: 0 },
@@ -364,5 +428,209 @@ describe('Defaulter Whitelist access & override', () => {
     expect(res.body.claim.customFeeNote).toBe('20% Merit Concession');
     expect(res.body.claim.originalSeventhSemFee).toBe(40290);
     expect(res.body.claim.grossRefundable).toBe(59925 - 37650);
+  });
+
+  it('rejects non-bypassed submit with 400 when required 2nd-6th sem receipts are missing', async () => {
+    mockVerifyBearerToken.mockResolvedValue({ uid: 'u_norec', email: 'norec@example.com' });
+    mockGetAdminServices.mockReturnValue({
+      db: { collection: () => ({ doc: () => ({ create: mockCreate }) }) },
+    });
+    mockLoadPetitionerByUid.mockResolvedValue({
+      id: 'u_norec',
+      name: 'No Receipts Student',
+      department: 'CSE',
+      collections: {},
+    });
+    mockFindReceiptBypassEntry.mockResolvedValue(null);
+
+    const res = createRes();
+    await submitHandler(
+      {
+        method: 'POST',
+        body: {
+          bankDetails: VALID_BANK,
+          verifiedReceipts: { 2: { status: 'PAID_REVISED', academicPaid: 72025 } },
+          semesterInputs: [{ sem: 3, status: 'PAID_REVISED', actualPaid: 65625 }],
+        },
+      },
+      res
+    );
+    expect(res.statusCode).toBe(400);
+    expect(res.body.error).toMatch(/Semesters 2 to 6/i);
+    expect(mockCreate).not.toHaveBeenCalled();
+  });
+});
+
+describe('Admin custom-fees, receipt-bypass, whitelist-status, and claim enrichment', () => {
+  it('validates and saves custom fee profiles on /api/admin/custom-fees', async () => {
+    mockVerifyBearerToken.mockResolvedValue({ uid: 'founder1', email: 'founder@example.com' });
+    mockLoadPetitionerByUid.mockResolvedValue({ role: 'admin', name: 'Founder' });
+    mockIsFounderUser.mockReturnValue(true);
+
+    const mockSet = vi.fn().mockResolvedValue({});
+    const mockGetDoc = vi.fn().mockResolvedValue({ exists: false });
+    mockGetAdminServices.mockReturnValue({
+      db: {
+        collection: () => ({
+          doc: () => ({ set: mockSet, get: mockGetDoc, delete: vi.fn() }),
+        }),
+      },
+    });
+
+    // Rejects POST with no discount or semOverrides
+    const res400 = createRes();
+    await customFeesHandler(
+      {
+        method: 'POST',
+        query: {},
+        body: { petitioner: { uid: 'u1', name: 'Student One' }, waiverPct: 0, flatDiscount: 0, semOverrides: {} },
+      },
+      res400
+    );
+    expect(res400.statusCode).toBe(400);
+
+    // Saves valid POST with waiverPct, fromSem, discountScope, semOverrides
+    const res200 = createRes();
+    await customFeesHandler(
+      {
+        method: 'POST',
+        query: {},
+        body: {
+          petitioner: { uid: 'u1', name: 'Student One', email: 's1@example.com' },
+          waiverPct: 20,
+          fromSem: 3,
+          discountScope: 'BOTH',
+          semOverrides: { 4: { revised: 55000 } },
+          note: '20% Merit',
+        },
+      },
+      res200
+    );
+    expect(res200.statusCode).toBe(200);
+    expect(mockSet).toHaveBeenCalledTimes(1);
+    expect(mockSet).toHaveBeenCalledWith(
+      expect.objectContaining({
+        uid: 'u1',
+        semOverrides: { 4: { revised: 55000 } },
+      })
+    );
+    expect(res200.body.entry).toMatchObject({
+      uid: 'u1',
+      waiverPct: 20,
+      fromSem: 3,
+      discountScope: 'BOTH',
+      semOverrides: { 4: { revised: 55000 } },
+    });
+
+    // Rejects DELETE with invalid id
+    const resDel400 = createRes();
+    await customFeesHandler({ method: 'DELETE', query: { id: 'bad/id!' }, body: {} }, resDel400);
+    expect(resDel400.statusCode).toBe(400);
+  });
+
+  it('validates POST and DELETE on /api/admin/receipt-bypass', async () => {
+    mockVerifyBearerToken.mockResolvedValue({ uid: 'founder1', email: 'founder@example.com' });
+    mockLoadPetitionerByUid.mockResolvedValue({ role: 'admin', name: 'Founder' });
+    mockIsFounderUser.mockReturnValue(true);
+    mockGetAdminServices.mockReturnValue({
+      db: { collection: () => ({ doc: () => ({ set: vi.fn(), get: vi.fn(), delete: vi.fn() }) }) },
+    });
+
+    const res400 = createRes();
+    await receiptBypassHandler({ method: 'POST', query: {}, body: { petitioners: [] } }, res400);
+    expect(res400.statusCode).toBe(400);
+
+    const resDel400 = createRes();
+    await receiptBypassHandler({ method: 'DELETE', query: { id: '' }, body: {} }, resDel400);
+    expect(resDel400.statusCode).toBe(400);
+  });
+
+  it('returns whitelist, receiptBypass, and customFeeProfile from /api/claims/whitelist-status', async () => {
+    mockVerifyBearerToken.mockResolvedValue({ uid: 'u_status', email: 'st@example.com' });
+    mockGetAdminServices.mockReturnValue({ db: {} });
+    mockLoadPetitionerByUid.mockResolvedValue({ id: 'u_status', name: 'Status Student' });
+    mockFindWhitelistEntry.mockResolvedValue({ id: 'u_status', reason: 'Cleared' });
+    mockFindReceiptBypassEntry.mockResolvedValue({ id: 'u_status', reason: 'Missing 4th' });
+    mockFindCustomFeeEntry.mockResolvedValue({ id: 'u_status', waiverPct: 50, fromSem: 3, discountScope: 'revised' });
+
+    const res = createRes();
+    await whitelistStatusHandler({ method: 'GET' }, res);
+    expect(res.statusCode).toBe(200);
+    expect(res.body.whitelisted).toBe(true);
+    expect(res.body.receiptBypass).toBe(true);
+    expect(res.body.customFeeProfile).toMatchObject({ waiverPct: 50, fromSem: 3, discountScope: 'revised' });
+  });
+
+  it('enrichClaimsWithPetitionerInfo fills missing fields from loadAllPetitioners', async () => {
+    mockLoadAllPetitioners.mockResolvedValue([
+      {
+        id: 'u_enrich',
+        uid: 'u_enrich',
+        email: 'enriched@example.com',
+        phone: '9876543210',
+        group: 'BTech 2022',
+        caseSerialNumber: 42,
+      },
+    ]);
+
+    const enriched = await enrichClaimsWithPetitionerInfo({}, [
+      { id: 'u_enrich', uid: 'u_enrich', name: 'Student', email: '', phone: '' },
+      { id: 'u_full', uid: 'u_full', email: 'already@example.com', phone: '1111111111', petitionGroup: 'G1', caseSerialNumber: 7 },
+    ]);
+
+    expect(enriched[0]).toMatchObject({
+      email: 'enriched@example.com',
+      phone: '9876543210',
+      petitionGroup: 'BTech 2022',
+      caseSerialNumber: 42,
+    });
+    expect(enriched[1]).toMatchObject({
+      email: 'already@example.com',
+      phone: '1111111111',
+      petitionGroup: 'G1',
+      caseSerialNumber: 7,
+    });
+  });
+
+  it('preserves TFW baseline when TFW petitioner also has a custom fee entry on submit', async () => {
+    mockVerifyBearerToken.mockResolvedValue({ uid: 'u_tfw_cf', email: 'tfwcf@example.com' });
+    mockGetAdminServices.mockReturnValue({
+      db: { collection: () => ({ doc: () => ({ create: mockCreate }) }) },
+    });
+    mockLoadPetitionerByUid.mockResolvedValue({
+      id: 'u_tfw_cf',
+      name: 'TFW Custom Student',
+      department: 'CSE',
+      'TFW Status': 'Yes',
+      collections: {},
+    });
+    mockFindReceiptBypassEntry.mockResolvedValueOnce({ id: 'u_tfw_cf', reason: 'test' });
+    mockFindCustomFeeEntry.mockResolvedValueOnce({
+      waiverPct: 20,
+      fromSem: 2,
+      note: 'Custom TFW Note',
+    });
+    mockCreate.mockResolvedValue({});
+
+    const res = createRes();
+    await submitHandler(
+      {
+        method: 'POST',
+        body: {
+          bankDetails: VALID_BANK,
+          verifiedReceipts: { 2: { status: 'PAID_REVISED', academicPaid: 11525, finePaid: 0, arrearPaid: 0 } },
+          editReason: 'test',
+          semesterInputs: [
+            { sem: 2, status: 'PAID_REVISED', actualPaid: 11525, finePaid: 0 },
+            { sem: 7, status: 'NOT_PAID', actualPaid: 0, finePaid: 0 },
+          ],
+        },
+      },
+      res
+    );
+    expect(res.statusCode).toBe(200);
+    expect(res.body.claim.isTfw).toBe(true);
+    expect(res.body.claim.breakdown[0].originalFee).toBe(2450);
+    expect(res.body.claim.grossRefundable).toBe(11525 - 2450);
   });
 });

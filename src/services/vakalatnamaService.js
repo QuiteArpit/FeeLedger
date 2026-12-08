@@ -29,10 +29,10 @@ export async function getActiveUserCollections() {
         if (g && !cols.includes(g)) cols.push(g);
       }
     }
+    cachedUserCollections = cols;
   } catch {
-    // Fallback to ['users'] if settings/groups is restricted
+    // Fallback to ['users'] without caching so post-auth calls can retry
   }
-  cachedUserCollections = cols;
   return cols;
 }
 
@@ -139,12 +139,16 @@ export async function loadPetitionerProfile(firebaseUser) {
 
   // 2. Query by uid or email
   const email = (firebaseUser.email || '').trim();
+  const lowerEmail = email.toLowerCase();
   const checks = [
     queryCollectionsInParallel(cols, (c) => query(c, where('uid', '==', firebaseUser.uid), limit(1))),
     ...(email
       ? [
           queryCollectionsInParallel(cols, (c) => query(c, where('email', '==', email), limit(1))),
           queryCollectionsInParallel(cols, (c) => query(c, where('Email', '==', email), limit(1))),
+          ...(lowerEmail !== email
+            ? [queryCollectionsInParallel(cols, (c) => query(c, where('email', '==', lowerEmail), limit(1)))]
+            : []),
         ]
       : []),
   ];

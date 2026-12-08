@@ -1,9 +1,10 @@
-import { mapDeptToStreamGroup } from '../../src/constants/feeTables.js';
+import { isTfwPetitioner, mapDeptToStreamGroup } from '../../src/constants/feeTables.js';
 import {
-  getActiveUserCollections,
   getAdminServices,
   isAdminUser,
+  loadAllPetitioners,
   loadPetitionerByUid,
+  normalizePetitionerRecord,
   verifyBearerToken,
 } from '../_lib/firebaseAdmin.js';
 
@@ -60,44 +61,15 @@ export default async function handler(req, res) {
         return res.status(200).json({ customFeesList });
       }
 
-      const cols = await getActiveUserCollections(db);
-      const snaps = await Promise.all(
-        cols.map((col) =>
-          db
-            .collection(col)
-            .get()
-            .then((s) => ({ col, snap: s }))
-            .catch(() => null)
-        )
-      );
-
-      const seenIds = new Set();
-      const petitioners = [];
-      for (const entry of snaps) {
-        if (!entry?.snap) continue;
-        for (const d of entry.snap.docs) {
-          if (seenIds.has(d.id)) continue;
-          seenIds.add(d.id);
-          const data = { id: d.id, collectionName: entry.col, ...d.data() };
-          const email = String(
-            data.email || data.Email || data['Contact Email'] || data.authEmail || ''
-          ).trim();
-          const department = String(data.department || data.dept || data.branch || '');
-          petitioners.push({
-            id: d.id,
-            uid: String(data.uid || d.id),
-            name: data.fullName || data.name || 'Petitioner',
-            email,
-            collegeRoll: String(data.collegeRoll || ''),
-            universityRoll: String(data.universityRoll || data.rollNo || ''),
-            department,
-            branchGroup: mapDeptToStreamGroup(department),
-            petitionGroup: String(
-              data.group || data.phase || data.petitionNumber || data.collectionName || ''
-            ),
-          });
-        }
-      }
+      const allPetitioners = await loadAllPetitioners(db);
+      const petitioners = allPetitioners.map((data) => {
+        const base = normalizePetitionerRecord(data);
+        return {
+          ...base,
+          branchGroup: mapDeptToStreamGroup(base.department),
+          isTfw: isTfwPetitioner(data),
+        };
+      });
 
       petitioners.sort((a, b) => a.name.localeCompare(b.name));
       return res.status(200).json({ customFeesList, petitioners });
@@ -148,7 +120,7 @@ export default async function handler(req, res) {
         updatedAt: new Date().toISOString(),
       };
 
-      await customCol.doc(docId).set(docData, { merge: true });
+      await customCol.doc(docId).set(docData);
       return res.status(200).json({ ok: true, entry: { id: docId, ...docData } });
     }
 

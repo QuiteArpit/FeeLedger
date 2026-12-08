@@ -268,4 +268,31 @@ Total 51,650.00
     expect(parsed.status).toBe(PAYMENT_STATUS.PAID_REVISED);
     expect(parsed.receiptNo).toBe('JRN-12062026-57, JRN-17042026-5');
   });
+
+  it('guards against division by zero when customFees has totalRevised === 0 on combined receipt', () => {
+    const COMBINED_2_3 = `
+MONEY RECEIPT
+DR.B.C.ROY ENGINEERING COLLEGE, DURGAPUR
+Receipt No JRN-10012025-1 Date 10/01/2025
+Student Name TEST STUDENT Roll Number 2301001
+Semester 2 to 3
+PARTICULARS AMOUNT SEMESTER
+TUITION FEES 1,000.00 01/01/2024 - 31/12/2024
+Total 1,000.00
+`;
+    const zeroFees = {
+      2: { original: 0, revised: 0 },
+      3: { original: 0, revised: 0 },
+      4: { original: 0, revised: 0 },
+      5: { original: 0, revised: 0 },
+      6: { original: 0, revised: 0 },
+      7: { original: 0, revised: 0 },
+      8: { original: 0, revised: 0 },
+    };
+    const parsed = parseBcrecReceipt(COMBINED_2_3, 'GROUP_A', { customFees: zeroFees });
+    expect(parsed.allocations).toHaveLength(2);
+    expect(parsed.allocations[0].academicPaid).toBe(500);
+    expect(parsed.allocations[1].academicPaid).toBe(500);
+    expect(Number.isNaN(parsed.allocations[0].academicPaid)).toBe(false);
+  });
 });

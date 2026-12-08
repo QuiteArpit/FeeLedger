@@ -210,4 +210,32 @@ describe('calculateRefundSummary', () => {
     expect(revOnly[2].revised).toBe(59925); // 20% off revised tuition (48400) + 9075 dev + 2450
     expect(revOnly[4]).toEqual({ original: 30000, revised: 55000 });
   });
+
+  it('preserves TFW fee baselines when computeCustomSemesterFees is called with isTfw = true', () => {
+    const tfwCustom = computeCustomSemesterFees(
+      'GROUP_A',
+      { waiverPct: 20, fromSem: 2, semOverrides: { 5: { revised: 12000 } } },
+      true
+    );
+    expect(tfwCustom[2]).toEqual({ original: 2450, revised: 11525 });
+    expect(tfwCustom[5]).toEqual({ original: 4450, revised: 12000 });
+  });
+
+  it('updates originalSeventhSemFee to Sem 8 custom original when adjustedSem === 8', () => {
+    const custom = computeCustomSemesterFees('GROUP_A', {
+      semOverrides: { 8: { original: 30000, revised: 50000 } },
+    });
+    const res = calculateRefundSummary(
+      'GROUP_A',
+      [
+        { sem: 2, status: PAYMENT_STATUS.PAID_REVISED, actualPaid: 72025 },
+        { sem: 7, status: PAYMENT_STATUS.PAID_ORIGINAL, actualPaid: 49750 },
+        { sem: 8, status: PAYMENT_STATUS.NOT_PAID },
+      ],
+      { customFees: custom }
+    );
+    expect(res.adjustedSem).toBe(8);
+    expect(res.originalSeventhSemFee).toBe(30000);
+    expect(res.adjustedForSeventhSem).toBe(25575);
+  });
 });
