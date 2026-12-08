@@ -58,10 +58,24 @@ export function RefundCalculator({
     () => Boolean(existingClaim?.isTfw ?? isTfwPetitioner(petitioner)),
     [existingClaim, petitioner]
   );
-  const customFees = useMemo(
-    () => (customFeeProfile ? computeCustomSemesterFees(detectedGroup, customFeeProfile) : null),
-    [detectedGroup, customFeeProfile]
-  );
+  const customFees = useMemo(() => {
+    if (customFeeProfile) {
+      return computeCustomSemesterFees(detectedGroup, customFeeProfile);
+    }
+    if (existingClaim?.hasCustomFees && Array.isArray(existingClaim?.breakdown)) {
+      const map = {};
+      for (const b of existingClaim.breakdown) {
+        if (b?.sem) {
+          map[b.sem] = {
+            original: Number(b.originalFee) || 0,
+            revised: Number(b.revisedFee) || Number(b.originalFee) || 0,
+          };
+        }
+      }
+      return Object.keys(map).length > 0 ? map : null;
+    }
+    return null;
+  }, [detectedGroup, customFeeProfile, existingClaim]);
   const customFeeNote = existingClaim?.customFeeNote || customFeeProfile?.note || '';
   const hasCustomFees = Boolean(existingClaim?.hasCustomFees || customFees);
   const [inputs, setInputs] = useState(() => {
