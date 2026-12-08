@@ -350,3 +350,305 @@ export function downloadOfficialClaimPdf(params) {
   const { doc, filename } = buildOfficialClaimPdfDoc(params);
   doc.save(filename);
 }
+
+/**
+ * Generates an anonymized, court-presentable, auditable consolidated PDF ledger:
+ * - No student names or association branding
+ * - Page 1: Grand totals + Department-wise summary table
+ * - Subsequent pages: Department-wise itemized schedules showing University/College Roll,
+ *   Category, Total Paid, Academic Excess, Late Fine, Arrear, and Total Gross Excess (no adjustments).
+ */
+const GROUPING_META = {
+  DEPARTMENT: {
+    summaryHeading: 'DEPARTMENT-WISE SUMMARY (EXCLUDING ADJUSTMENTS)',
+    colLabel: 'Department',
+    includeDeptInSchedule: false,
+    getKey: (c, dept, category) => dept,
+  },
+  PHASE: {
+    summaryHeading: 'WPA / PETITION PHASE-WISE SUMMARY (EXCLUDING ADJUSTMENTS)',
+    colLabel: 'WPA / Petition Phase',
+    includeDeptInSchedule: true,
+    getKey: (c) => String(c.petitionGroup || c.group || c.phase || 'Unassigned'),
+  },
+  DEPT_CATEGORY: {
+    summaryHeading: 'DEPARTMENT & FEE CATEGORY SUMMARY (EXCLUDING ADJUSTMENTS)',
+    colLabel: 'Department · Category',
+    includeDeptInSchedule: false,
+    getKey: (c, dept, category) => `${dept} · ${category}`,
+  },
+  CATEGORY: {
+    summaryHeading: 'FEE CATEGORY-WISE SUMMARY (EXCLUDING ADJUSTMENTS)',
+    colLabel: 'Fee Category',
+    includeDeptInSchedule: true,
+    getKey: (c, dept, category) => category,
+  },
+};
+
+export function buildCourtLedgerPdfDoc(claims = [], options = {}) {
+  const groupBy = GROUPING_META[options.groupBy] ? options.groupBy : 'DEPARTMENT';
+  const meta = GROUPING_META[groupBy];
+
+  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+  const pageW = doc.internal.pageSize.getWidth();
+  const pageH = doc.internal.pageSize.getHeight();
+  const margin = 14;
+  const contentW = pageW - margin * 2;
+
+  const groupMap = new Map();
+  let grandCount = 0;
+  let grandPaid = 0;
+  let grandFeeExcess = 0;
+  let grandFine = 0;
+  let grandArrear = 0;
+  let grandGross = 0;
+
+  for (const c of claims) {
+    const dept = formatDepartmentAbbrev(c.department || c.branchGroup || 'Unassigned');
+    const breakdown = Array.isArray(c.breakdown) ? c.breakdown : [];
+    const totalPaid = breakdown.reduce((s, b) => s + Number(b?.actualPaid || 0), 0);
+    const feeExcess = breakdown.reduce((s, b) => s + Number(b?.feeExcess || 0), 0);
+    const finePaid = breakdown.reduce((s, b) => s + Number(b?.finePaid || 0), 0);
+    const arrearPaid = breakdown.reduce((s, b) => s + Number(b?.arrearPaid || 0), 0);
+    const gross = Number(c.grossRefundable ?? feeExcess + finePaid + arrearPaid);
+    const category = c.isTfw ? 'TFW' : c.hasCustomFees ? 'Concession' : 'Regular';
+    const key = meta.getKey(c, dept, category);
+
+    const row = {
+      universityRoll: String(c.universityRoll || c.rollNo || '-'),
+      collegeRoll: String(c.collegeRoll || '-'),
+      dept,
+      category,
+      totalPaid,
+      feeExcess,
+      finePaid,
+      arrearPaid,
+      gross,
+    };
+
+    if (!groupMap.has(key)) {
+      groupMap.set(key, {
+        label: key,
+        rows: [],
+        totalPaid: 0,
+        feeExcess: 0,
+        finePaid: 0,
+        arrearPaid: 0,
+        gross: 0,
+      });
+    }
+    const g = groupMap.get(key);
+    g.rows.push(row);
+    g.totalPaid += totalPaid;
+    g.feeExcess += feeExcess;
+    g.finePaid += finePaid;
+    g.arrearPaid += arrearPaid;
+    g.gross += gross;
+
+    grandCount += 1;
+    grandPaid += totalPaid;
+    grandFeeExcess += feeExcess;
+    grandFine += finePaid;
+    grandArrear += arrearPaid;
+    grandGross += gross;
+  }
+
+  const groups = Array.from(groupMap.values()).sort((a, b) =>
+    a.label.localeCompare(b.label, undefined, { numeric: true })
+  );
+  for (const g of groups) {
+    g.rows.sort((a, b) =>
+      a.universityRoll.localeCompare(b.universityRoll, undefined, { numeric: true })
+    );
+  }
+
+  // Page 1 Header (Strictly neutral, no association or student names)
+  let y = 15;
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(11.5);
+  doc.setTextColor(0, 0, 0);
+  doc.text('CONSOLIDATED STATEMENT OF EXCESS ACADEMIC FEES & LATE FINES', margin, y);
+
+  y += 5.5;
+  doc.setFontSize(9.5);
+  doc.text('Dr. B.C. Roy Engineering College, Durgapur · B.Tech 2023–2027 Cohort', margin, y);
+
+  y += 4.5;
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8);
+  doc.setTextColor(40, 40, 40);
+  doc.text(
+    'Pursuant to Hon\'ble Supreme Court Judgment 2026 INSC 1120 (14.10.2026) & Hon\'ble Calcutta High Court Order in MAT 268/2026 (23.03.2026)',
+    margin,
+    y
+  );
+
+  y += 4;
+  doc.setDrawColor(0, 0, 0);
+  doc.setLineWidth(0.5);
+  doc.line(margin, y, pageW - margin, y);
+
+  // Page 1 Summary Cards (4 KPI boxes in 2x2 grid)
+  y += 6;
+  const halfW = (contentW - 4) / 2;
+  const kpis = [
+    ['TOTAL VERIFIED CLAIMANTS', `${grandCount} Students`, margin, y],
+    ['TOTAL GROSS EXCESS WITH COLLEGE', rs(grandGross), margin + halfW + 4, y],
+    ['TOTAL ACADEMIC FEE EXCESS', rs(grandFeeExcess), margin, y + 19],
+    ['TOTAL LATE FINE & ARREAR COLLECTED', rs(grandFine + grandArrear), margin + halfW + 4, y + 19],
+  ];
+  for (const [label, val, x, ky] of kpis) {
+    doc.setDrawColor(60, 60, 60);
+    doc.setLineWidth(0.35);
+    doc.rect(x, ky, halfW, 16, 'S');
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7.5);
+    doc.setTextColor(70, 70, 70);
+    doc.text(label, x + 3.5, ky + 5.5);
+    doc.setFontSize(11.5);
+    doc.setTextColor(0, 0, 0);
+    doc.text(val, x + 3.5, ky + 12.5);
+  }
+
+  y += 41;
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(9.5);
+  doc.setTextColor(0, 0, 0);
+  doc.text(meta.summaryHeading, margin, y);
+
+  autoTable(doc, {
+    startY: y + 2.5,
+    margin: { left: margin, right: margin },
+    theme: 'grid',
+    styles: {
+      font: 'helvetica',
+      fontSize: 8.5,
+      cellPadding: 2.6,
+      fillColor: [255, 255, 255],
+      textColor: [0, 0, 0],
+      lineColor: [80, 80, 80],
+      lineWidth: 0.25,
+    },
+    headStyles: { fillColor: [245, 245, 245], textColor: [0, 0, 0], fontStyle: 'bold', lineWidth: 0.35 },
+    footStyles: { fillColor: [245, 245, 245], textColor: [0, 0, 0], fontStyle: 'bold', lineWidth: 0.35 },
+    head: [[meta.colLabel, 'Students', 'Total Paid', 'Academic Excess', 'Late Fine', 'Arrear', 'Gross Excess']],
+    body: groups.map((g) => [
+      g.label,
+      String(g.rows.length),
+      rs(g.totalPaid),
+      rs(g.feeExcess),
+      rs(g.finePaid),
+      rs(g.arrearPaid),
+      rs(g.gross),
+    ]),
+    foot: [[
+      'GRAND TOTAL',
+      String(grandCount),
+      rs(grandPaid),
+      rs(grandFeeExcess),
+      rs(grandFine),
+      rs(grandArrear),
+      rs(grandGross),
+    ]],
+    columnStyles: {
+      1: { halign: 'right' },
+      2: { halign: 'right' },
+      3: { halign: 'right' },
+      4: { halign: 'right' },
+      5: { halign: 'right' },
+      6: { halign: 'right', fontStyle: 'bold' },
+    },
+  });
+
+  // Subsequent Pages: Categorized itemized schedules
+  if (groups.length > 0) {
+    doc.addPage();
+    let cy = 15;
+
+    for (let idx = 0; idx < groups.length; idx++) {
+      const g = groups[idx];
+      if (idx > 0 && cy > pageH - 48) {
+        doc.addPage();
+        cy = 15;
+      }
+
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(9.5);
+      doc.setTextColor(0, 0, 0);
+      doc.text(
+        `Schedule ${idx + 1}: ${g.label} (${g.rows.length} Students · Gross Excess: ${rs(g.gross)})`,
+        margin,
+        cy
+      );
+
+      const schedHead = meta.includeDeptInSchedule
+        ? ['S.No.', 'University Roll', 'College Roll', 'Department', 'Category', 'Total Paid', 'Academic Excess', 'Late Fine', 'Arrear', 'Gross Excess']
+        : ['S.No.', 'University Roll', 'College Roll', 'Category', 'Total Paid', 'Academic Excess', 'Late Fine', 'Arrear', 'Gross Excess'];
+
+      const schedBody = g.rows.map((r, rIdx) =>
+        meta.includeDeptInSchedule
+          ? [String(rIdx + 1), r.universityRoll, r.collegeRoll, r.dept, r.category, rs(r.totalPaid), rs(r.feeExcess), rs(r.finePaid), rs(r.arrearPaid), rs(r.gross)]
+          : [String(rIdx + 1), r.universityRoll, r.collegeRoll, r.category, rs(r.totalPaid), rs(r.feeExcess), rs(r.finePaid), rs(r.arrearPaid), rs(r.gross)]
+      );
+
+      const schedFoot = meta.includeDeptInSchedule
+        ? [['', 'Subtotal', `${g.rows.length} Records`, '', '', rs(g.totalPaid), rs(g.feeExcess), rs(g.finePaid), rs(g.arrearPaid), rs(g.gross)]]
+        : [['', 'Subtotal', `${g.rows.length} Records`, '', rs(g.totalPaid), rs(g.feeExcess), rs(g.finePaid), rs(g.arrearPaid), rs(g.gross)]];
+
+      const numColStart = meta.includeDeptInSchedule ? 5 : 4;
+      const schedColStyles = {
+        0: { halign: 'center', cellWidth: 10 },
+        [numColStart]: { halign: 'right' },
+        [numColStart + 1]: { halign: 'right' },
+        [numColStart + 2]: { halign: 'right' },
+        [numColStart + 3]: { halign: 'right' },
+        [numColStart + 4]: { halign: 'right', fontStyle: 'bold' },
+      };
+
+      autoTable(doc, {
+        startY: cy + 2.5,
+        margin: { left: margin, right: margin, bottom: 16 },
+        theme: 'grid',
+        styles: {
+          font: 'helvetica',
+          fontSize: meta.includeDeptInSchedule ? 7.5 : 8,
+          cellPadding: 2.1,
+          fillColor: [255, 255, 255],
+          textColor: [0, 0, 0],
+          lineColor: [90, 90, 90],
+          lineWidth: 0.22,
+        },
+        headStyles: { fillColor: [245, 245, 245], textColor: [0, 0, 0], fontStyle: 'bold', lineWidth: 0.3 },
+        footStyles: { fillColor: [245, 245, 245], textColor: [0, 0, 0], fontStyle: 'bold', lineWidth: 0.3 },
+        head: [schedHead],
+        body: schedBody,
+        foot: schedFoot,
+        columnStyles: schedColStyles,
+      });
+
+      cy = doc.lastAutoTable.finalY + 9;
+    }
+  }
+
+  // Auditable page footer (no association or personal names)
+  const totalPages = doc.getNumberOfPages();
+  const dateStr = new Date().toLocaleDateString('en-IN');
+  for (let p = 1; p <= totalPages; p++) {
+    doc.setPage(p);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7.5);
+    doc.setTextColor(90, 90, 90);
+    doc.text(`Auditable Fee & Fine Excess Ledger · Generated ${dateStr}`, margin, pageH - 8);
+    doc.text(`Page ${p} of ${totalPages}`, pageW - margin, pageH - 8, { align: 'right' });
+  }
+
+  return {
+    doc,
+    filename: `Court-Excess-Fee-Ledger-${new Date().toISOString().slice(0, 10)}.pdf`,
+  };
+}
+
+export function downloadAdminCourtLedgerPdf(claims, options = {}) {
+  const { doc, filename } = buildCourtLedgerPdfDoc(claims, options);
+  doc.save(filename);
+}

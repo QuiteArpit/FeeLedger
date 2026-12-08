@@ -1,9 +1,11 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
+  ArrowUpDown,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
   Download,
   FileCheck2,
   FileDown,
@@ -122,8 +124,11 @@ export function AdminLedger({ isFounder = false }) {
   const [expandedGroup, setExpandedGroup] = useState(null);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
+  const [sortConfig, setSortConfig] = useState({ key: null, dir: 'asc' });
   const [selectedClaim, setSelectedClaim] = useState(null);
   const [downloadingPdf, setDownloadingPdf] = useState(false);
+  const [showCourtPdfModal, setShowCourtPdfModal] = useState(false);
+  const [courtPdfGrouping, setCourtPdfGrouping] = useState('DEPARTMENT');
   const [showCsvModal, setShowCsvModal] = useState(false);
   const [selectedCsvKeys, setSelectedCsvKeys] = useState(DEFAULT_CSV_KEYS);
 
@@ -291,17 +296,69 @@ export function AdminLedger({ isFounder = false }) {
     );
   }, [filtered, viewMode]);
 
-  const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
+  const sortedFiltered = useMemo(() => {
+    if (!sortConfig.key) return filtered;
+    const { key, dir } = sortConfig;
+    const factor = dir === 'asc' ? 1 : -1;
+    const list = [...filtered];
+    list.sort((a, b) => {
+      if (key === 'fine' || key === 'gross' || key === 'adjusted' || key === 'net') {
+        const va =
+          key === 'fine'
+            ? getClaimTotalFine(a)
+            : key === 'gross'
+            ? Number(a.grossRefundable || 0)
+            : key === 'adjusted'
+            ? Number(a.adjustedForSeventhSem || 0)
+            : Number(a.netCashRefundDue || 0);
+        const vb =
+          key === 'fine'
+            ? getClaimTotalFine(b)
+            : key === 'gross'
+            ? Number(b.grossRefundable || 0)
+            : key === 'adjusted'
+            ? Number(b.adjustedForSeventhSem || 0)
+            : Number(b.netCashRefundDue || 0);
+        return (va - vb) * factor;
+      }
+      const sa =
+        key === 'name'
+          ? String(a.name || '')
+          : key === 'roll'
+          ? String(a.universityRoll || a.collegeRoll || '')
+          : String(a.department || a.branchGroup || '');
+      const sb =
+        key === 'name'
+          ? String(b.name || '')
+          : key === 'roll'
+          ? String(b.universityRoll || b.collegeRoll || '')
+          : String(b.department || b.branchGroup || '');
+      return sa.localeCompare(sb, undefined, { numeric: true, sensitivity: 'base' }) * factor;
+    });
+    return list;
+  }, [filtered, sortConfig]);
+
+  const toggleSort = (key) => {
+    const isNumeric = ['fine', 'gross', 'adjusted', 'net'].includes(key);
+    setSortConfig((prev) => {
+      if (prev.key !== key) return { key, dir: isNumeric ? 'desc' : 'asc' };
+      const firstDir = isNumeric ? 'desc' : 'asc';
+      if (prev.dir === firstDir) return { key, dir: firstDir === 'asc' ? 'desc' : 'asc' };
+      return { key: null, dir: 'asc' };
+    });
+  };
+
+  const totalPages = Math.max(1, Math.ceil(sortedFiltered.length / pageSize));
   const currentPage = Math.min(page, totalPages);
   const paginated = useMemo(() => {
     const start = (currentPage - 1) * pageSize;
-    return filtered.slice(start, start + pageSize);
-  }, [filtered, currentPage, pageSize]);
+    return sortedFiltered.slice(start, start + pageSize);
+  }, [sortedFiltered, currentPage, pageSize]);
 
   useEffect(() => {
     setPage(1);
     setExpandedGroup(null);
-  }, [queryText, editFilter, phaseFilter, deptFilter, tfwFilter, pageSize, viewMode]);
+  }, [queryText, editFilter, phaseFilter, deptFilter, tfwFilter, pageSize, viewMode, sortConfig]);
 
   const hasActiveFilters =
     Boolean(queryText) ||
@@ -329,6 +386,18 @@ export function AdminLedger({ isFounder = false }) {
         existingClaim: claim,
         bank: claim.bankDetails || {},
       });
+    } finally {
+      setDownloadingPdf(false);
+    }
+  };
+
+  const handleDownloadCourtPdf = async () => {
+    if (filtered.length === 0 || downloadingPdf) return;
+    setDownloadingPdf(true);
+    try {
+      const { downloadAdminCourtLedgerPdf } = await import('../utils/claimPdfGenerator.js');
+      downloadAdminCourtLedgerPdf(filtered, { groupBy: courtPdfGrouping });
+      setShowCourtPdfModal(false);
     } finally {
       setDownloadingPdf(false);
     }
@@ -655,7 +724,7 @@ export function AdminLedger({ isFounder = false }) {
 
   return (
     <div className="space-y-5">
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
         <div className="bg-white dark:bg-[#0c101a] border border-slate-200 dark:border-slate-800 rounded-xl p-4">
           <div className="text-xs text-slate-500">Claims Shown</div>
           <div className="tabular-nums text-xl font-bold mt-1">{filtered.length}</div>
@@ -667,6 +736,10 @@ export function AdminLedger({ isFounder = false }) {
         <div className="bg-white dark:bg-[#0c101a] border border-slate-200 dark:border-slate-800 rounded-xl p-4">
           <div className="text-xs text-slate-500">Total Late Fine</div>
           <div className="tabular-nums text-xl font-bold text-rose-500 mt-1">{inr(totals.fine)}</div>
+        </div>
+        <div className="bg-white dark:bg-[#0c101a] border border-slate-200 dark:border-slate-800 rounded-xl p-4">
+          <div className="text-xs text-slate-500">Excess With College</div>
+          <div className="tabular-nums text-xl font-bold text-emerald-500 mt-1">{inr(totals.gross)}</div>
         </div>
         <div className="bg-white dark:bg-[#0c101a] border border-slate-200 dark:border-slate-800 rounded-xl p-4">
           <div className="text-xs text-slate-500">Total Next Sem Adj.</div>
@@ -786,14 +859,16 @@ export function AdminLedger({ isFounder = false }) {
             <button
               type="button"
               onClick={openCustomFeeModal}
-              className="btn-press px-3 py-2 rounded-lg border border-violet-500/40 bg-violet-500/10 text-violet-600 dark:text-violet-300 hover:bg-violet-500/20 text-xs font-semibold inline-flex items-center gap-1.5"
+              disabled={loading}
+              className="btn-press px-3 py-2 rounded-lg border border-violet-500/40 bg-violet-500/10 text-violet-600 dark:text-violet-300 hover:bg-violet-500/20 text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed"
             >
               <SlidersHorizontal className="w-3.5 h-3.5" /> Custom Fees
             </button>
             <button
               type="button"
               onClick={openBypassModal}
-              className="btn-press px-3 py-2 rounded-lg border border-amber-500/40 bg-amber-500/10 text-amber-600 dark:text-amber-300 hover:bg-amber-500/20 text-xs font-semibold inline-flex items-center gap-1.5"
+              disabled={loading}
+              className="btn-press px-3 py-2 rounded-lg border border-amber-500/40 bg-amber-500/10 text-amber-600 dark:text-amber-300 hover:bg-amber-500/20 text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed"
             >
               <FileCheck2 className="w-3.5 h-3.5" /> Receipt Bypass
             </button>
@@ -801,25 +876,35 @@ export function AdminLedger({ isFounder = false }) {
               <button
                 type="button"
                 onClick={openWhitelistModal}
-                className="btn-press px-3 py-2 rounded-lg border border-indigo-500/40 bg-indigo-500/10 text-indigo-600 dark:text-indigo-300 hover:bg-indigo-500/20 text-xs font-semibold inline-flex items-center gap-1.5"
+                disabled={loading}
+                className="btn-press px-3 py-2 rounded-lg border border-indigo-500/40 bg-indigo-500/10 text-indigo-600 dark:text-indigo-300 hover:bg-indigo-500/20 text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 <ShieldCheck className="w-3.5 h-3.5" /> Whitelist Defaulters
               </button>
             )}
             <button
               type="button"
-              onClick={fetchClaims}
-              disabled={loading}
-              className="btn-press px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold inline-flex items-center gap-1.5 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-60"
+              onClick={() => setShowCourtPdfModal(true)}
+              disabled={loading || filtered.length === 0 || downloadingPdf}
+              className="btn-press px-3 py-2 rounded-lg border border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20 text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed"
             >
-              <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} /> Refresh
+              <Download className="w-3.5 h-3.5" /> Download PDF
             </button>
             <button
               type="button"
               onClick={() => setShowCsvModal(true)}
-              className="btn-press px-3.5 py-2 rounded-lg bg-saffron-500 hover:bg-saffron-600 text-white text-xs font-semibold inline-flex items-center gap-1.5"
+              disabled={loading}
+              className="btn-press px-3.5 py-2 rounded-lg bg-saffron-500 hover:bg-saffron-600 text-white text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed"
             >
               <Download className="w-3.5 h-3.5" /> Export CSV
+            </button>
+            <button
+              type="button"
+              onClick={fetchClaims}
+              disabled={loading}
+              className="btn-press px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold inline-flex items-center gap-1.5 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} /> Refresh
             </button>
           </div>
         </div>
@@ -837,13 +922,39 @@ export function AdminLedger({ isFounder = false }) {
             <table className="w-full text-left text-sm">
               <thead className="bg-slate-50 dark:bg-navy-900 text-xs uppercase text-slate-500">
                 <tr>
-                  <th className="px-4 py-3">Petitioner</th>
-                  <th className="px-4 py-3">Roll No.</th>
-                  <th className="px-4 py-3">Branch</th>
-                  <th className="px-4 py-3">Total Fine</th>
-                  <th className="px-4 py-3">Gross Excess</th>
-                  <th className="px-4 py-3">Next Sem Adj.</th>
-                  <th className="px-4 py-3">Net Remainder / Balance</th>
+                  {[
+                    { key: 'name', label: 'Petitioner' },
+                    { key: 'roll', label: 'Roll No.' },
+                    { key: 'branch', label: 'Branch' },
+                    { key: 'fine', label: 'Total Fine' },
+                    { key: 'gross', label: 'Gross Excess' },
+                    { key: 'adjusted', label: 'Next Sem Adj.' },
+                    { key: 'net', label: 'Net Remainder / Balance' },
+                  ].map((col) => {
+                    const active = sortConfig.key === col.key;
+                    return (
+                      <th key={col.key} className="px-4 py-3">
+                        <button
+                          type="button"
+                          onClick={() => toggleSort(col.key)}
+                          className={`inline-flex items-center gap-1 uppercase tracking-wider font-semibold hover:text-slate-800 dark:hover:text-slate-200 transition-colors ${
+                            active ? 'text-saffron-500' : ''
+                          }`}
+                        >
+                          <span>{col.label}</span>
+                          {active ? (
+                            sortConfig.dir === 'asc' ? (
+                              <ChevronUp className="w-3.5 h-3.5" />
+                            ) : (
+                              <ChevronDown className="w-3.5 h-3.5" />
+                            )
+                          ) : (
+                            <ArrowUpDown className="w-3 h-3 opacity-45" />
+                          )}
+                        </button>
+                      </th>
+                    );
+                  })}
                   <th className="px-4 py-3 text-right">Reset</th>
                 </tr>
               </thead>
@@ -1673,6 +1784,101 @@ export function AdminLedger({ isFounder = false }) {
       </AdminOverrideModal>
 
       {/* Export CSV Column Selector Modal */}
+      {showCourtPdfModal &&
+        createPortal(
+          <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 pb-[calc(1rem+env(safe-area-inset-bottom,0px))]">
+            <div className="modal-enter max-w-md w-full max-h-[90dvh] overflow-y-auto overscroll-contain bg-white dark:bg-[#0c101a] border border-slate-200 dark:border-slate-800 rounded-xl p-6 shadow-2xl space-y-4">
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <h3 className="font-bold text-base text-slate-900 dark:text-white">
+                    Download Auditable PDF Ledger
+                  </h3>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                    Anonymized court-presentable PDF (no names or association branding; excess &amp; fine only) for {filtered.length} shown claim(s).
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowCourtPdfModal(false)}
+                  className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-500"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="space-y-2">
+                <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                  Page 2+ Schedule Grouping
+                </div>
+                {[
+                  {
+                    id: 'DEPARTMENT',
+                    title: 'Department-Wise',
+                    desc: 'Separate schedule per branch (B.Tech. CSE, ECE, IT, etc.)',
+                  },
+                  {
+                    id: 'PHASE',
+                    title: 'WPA / Petition Phase-Wise',
+                    desc: 'Grouped by petition phase / batch number',
+                  },
+                  {
+                    id: 'DEPT_CATEGORY',
+                    title: 'Department & Fee Category',
+                    desc: 'Splits each branch into Regular, TFW, and Concession schedules',
+                  },
+                  {
+                    id: 'CATEGORY',
+                    title: 'Fee Category-Wise',
+                    desc: 'Grouped by Regular, TFW, and Custom Concession across all branches',
+                  },
+                ].map((opt) => (
+                  <label
+                    key={opt.id}
+                    className={`flex items-start gap-3 p-3 rounded-xl border cursor-pointer transition-colors ${
+                      courtPdfGrouping === opt.id
+                        ? 'border-emerald-500/60 bg-emerald-500/10'
+                        : 'border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-white/[0.02]'
+                    }`}
+                  >
+                    <input
+                      type="radio"
+                      name="courtPdfGrouping"
+                      value={opt.id}
+                      checked={courtPdfGrouping === opt.id}
+                      onChange={(e) => setCourtPdfGrouping(e.target.value)}
+                      className="mt-0.5 text-emerald-500 focus:ring-emerald-500"
+                    />
+                    <div className="text-xs">
+                      <div className="font-semibold text-slate-900 dark:text-white">{opt.title}</div>
+                      <div className="text-slate-500 dark:text-slate-400 mt-0.5">{opt.desc}</div>
+                    </div>
+                  </label>
+                ))}
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-200 dark:border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => setShowCourtPdfModal(false)}
+                  className="px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-800"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={downloadingPdf || filtered.length === 0}
+                  onClick={handleDownloadCourtPdf}
+                  className="btn-press px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-semibold inline-flex items-center gap-1.5"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  {downloadingPdf ? 'Generating...' : 'Download PDF'}
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
+
       {showCsvModal &&
         createPortal(
           <div
