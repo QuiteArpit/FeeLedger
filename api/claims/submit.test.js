@@ -633,4 +633,49 @@ describe('Admin custom-fees, receipt-bypass, whitelist-status, and claim enrichm
     expect(res.body.claim.breakdown[0].originalFee).toBe(2450);
     expect(res.body.claim.grossRefundable).toBe(11525 - 2450);
   });
+
+  it('allows submit without bankDetails when netCashRefundDue === 0 and stores bankDetails: null', async () => {
+    mockVerifyBearerToken.mockResolvedValue({ uid: 'u_nobank', email: 'nobank@example.com' });
+    mockGetAdminServices.mockReturnValue({
+      db: { collection: () => ({ doc: () => ({ create: mockCreate }) }) },
+    });
+    mockLoadPetitionerByUid.mockResolvedValue({
+      id: 'u_nobank',
+      name: 'Original Payer',
+      department: 'CSE',
+      collections: {},
+    });
+    mockFindReceiptBypassEntry.mockResolvedValueOnce(null);
+    mockFindCustomFeeEntry.mockResolvedValueOnce(null);
+    mockCreate.mockResolvedValue({});
+
+    const res = createRes();
+    await submitHandler(
+      {
+        method: 'POST',
+        body: {
+          verifiedReceipts: {
+            2: { status: 'PAID_ORIGINAL', academicPaid: 46450, finePaid: 0, arrearPaid: 0 },
+            3: { status: 'PAID_ORIGINAL', academicPaid: 47550, finePaid: 0, arrearPaid: 0 },
+            4: { status: 'PAID_ORIGINAL', academicPaid: 47550, finePaid: 0, arrearPaid: 0 },
+            5: { status: 'PAID_ORIGINAL', academicPaid: 50650, finePaid: 0, arrearPaid: 0 },
+            6: { status: 'PAID_ORIGINAL', academicPaid: 48650, finePaid: 0, arrearPaid: 0 },
+          },
+          semesterInputs: [
+            { sem: 2, status: 'PAID_ORIGINAL', actualPaid: 46450, finePaid: 0 },
+            { sem: 3, status: 'PAID_ORIGINAL', actualPaid: 47550, finePaid: 0 },
+            { sem: 4, status: 'PAID_ORIGINAL', actualPaid: 47550, finePaid: 0 },
+            { sem: 5, status: 'PAID_ORIGINAL', actualPaid: 50650, finePaid: 0 },
+            { sem: 6, status: 'PAID_ORIGINAL', actualPaid: 48650, finePaid: 0 },
+            { sem: 7, status: 'NOT_PAID', actualPaid: 0, finePaid: 0 },
+          ],
+        },
+      },
+      res
+    );
+    expect(res.statusCode).toBe(200);
+    expect(res.body.claim.netCashRefundDue).toBe(0);
+    expect(res.body.claim.remainingSeventhSemPayable).toBe(49750);
+    expect(res.body.claim.bankDetails).toBeNull();
+  });
 });

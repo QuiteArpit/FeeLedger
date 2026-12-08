@@ -29,13 +29,22 @@ export function buildOfficialClaimPdfDoc({ petitioner, summary, existingClaim, b
     '-';
   const caseSerial = petitioner.caseSerialNumber || petitioner.serialNumber || '-';
 
+  const hasCashRefund = Number(summary.netCashRefundDue || 0) > 0;
+  const remainingPayable = Number(summary.remainingSeventhSemPayable || 0);
+
   let y = 15;
 
   // Formal Submission Header (Printer-friendly, no third-party branding)
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(12);
   doc.setTextColor(0, 0, 0);
-  doc.text('STATEMENT OF EXCESS FEE REFUND & SEMESTER ADJUSTMENT', margin, y);
+  doc.text(
+    hasCashRefund
+      ? 'STATEMENT OF EXCESS FEE REFUND & SEMESTER ADJUSTMENT'
+      : 'STATEMENT OF EXCESS FEE ADJUSTMENT & PORTAL SETTLEMENT',
+    margin,
+    y
+  );
 
   y += 5.5;
   doc.setFont('helvetica', 'bold');
@@ -204,17 +213,33 @@ export function buildOfficialClaimPdfDoc({ petitioner, summary, existingClaim, b
     y + 12.5
   );
 
-  // Right Card: Net Remainder Eligible
+  // Right Card: Net Remainder Eligible OR Portal Balance / Settlement Status
   const rightX = margin + halfW + 4;
   doc.setDrawColor(80, 80, 80);
   doc.rect(rightX, y, halfW, 17, 'S');
   doc.setTextColor(60, 60, 60);
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(7.5);
-  doc.text('Net Remainder Eligible for Refund / Further Adjustment', rightX + 4, y + 5.5);
-  doc.setTextColor(0, 0, 0);
-  doc.setFontSize(11.5);
-  doc.text(rs(summary.netCashRefundDue), rightX + 4, y + 12.5);
+  if (hasCashRefund) {
+    doc.text('Net Remainder Eligible for Refund / Further Adjustment', rightX + 4, y + 5.5);
+    doc.setTextColor(0, 0, 0);
+    doc.setFontSize(11.5);
+    doc.text(rs(summary.netCashRefundDue), rightX + 4, y + 12.5);
+  } else if (remainingPayable > 0) {
+    doc.text(
+      `Remaining ${summary.adjustedSem ? `${summary.adjustedSem}th Sem ` : ''}Payable on Portal`,
+      rightX + 4,
+      y + 5.5
+    );
+    doc.setTextColor(0, 0, 0);
+    doc.setFontSize(11.5);
+    doc.text(rs(remainingPayable), rightX + 4, y + 12.5);
+  } else {
+    doc.text('College Portal Settlement Status', rightX + 4, y + 5.5);
+    doc.setTextColor(0, 0, 0);
+    doc.setFontSize(10.5);
+    doc.text('Settled (Nil Refund / Nil Dues)', rightX + 4, y + 12.5);
+  }
 
   y += 23;
 
@@ -229,65 +254,77 @@ export function buildOfficialClaimPdfDoc({ petitioner, summary, existingClaim, b
     y += 7;
   }
 
-  // Bank Details Box (dynamic height & wrapped values so long bank/branch names never clip or overflow)
-  const bankData = existingClaim?.bankDetails || bank || {};
-  doc.setFontSize(8.5);
-  const leftValX = margin + 33;
-  const rightValX = col2X + 24;
-  const leftValMaxW = col2X - leftValX - 3;
-  const rightValMaxW = pageW - margin - 4 - rightValX;
-  const lineStep = 4.0;
+  // Bank Details Box only when a cash refund is due
+  if (hasCashRefund) {
+    const bankData = existingClaim?.bankDetails || bank || {};
+    doc.setFontSize(8.5);
+    const leftValX = margin + 33;
+    const rightValX = col2X + 24;
+    const leftValMaxW = col2X - leftValX - 3;
+    const rightValMaxW = pageW - margin - 4 - rightValX;
+    const lineStep = 4.0;
 
-  const bRows = [
-    ['Account Holder:', bankData.accountName || '-', 'Account Type:', bankData.accountType || '-'],
-    ['Account Number:', bankData.accountNumber || '-', 'IFSC Code:', bankData.ifsc || '-'],
-    ['Bank Name:', bankData.bankName || '-', 'Branch:', bankData.branch || '-'],
-  ].map(([bl1, bv1, bl2, bv2]) => {
-    doc.setFont('helvetica', 'bold');
-    const lines1 = doc.splitTextToSize(String(bv1), leftValMaxW);
-    const lines2 = doc.splitTextToSize(String(bv2), rightValMaxW);
-    const rowH = Math.max(lines1.length, lines2.length) * lineStep + 1.5;
-    return { bl1, lines1, bl2, lines2, rowH };
-  });
+    const bRows = [
+      ['Account Holder:', bankData.accountName || '-', 'Account Type:', bankData.accountType || '-'],
+      ['Account Number:', bankData.accountNumber || '-', 'IFSC Code:', bankData.ifsc || '-'],
+      ['Bank Name:', bankData.bankName || '-', 'Branch:', bankData.branch || '-'],
+    ].map(([bl1, bv1, bl2, bv2]) => {
+      doc.setFont('helvetica', 'bold');
+      const lines1 = doc.splitTextToSize(String(bv1), leftValMaxW);
+      const lines2 = doc.splitTextToSize(String(bv2), rightValMaxW);
+      const rowH = Math.max(lines1.length, lines2.length) * lineStep + 1.5;
+      return { bl1, lines1, bl2, lines2, rowH };
+    });
 
-  const bankBoxH = 11.5 + bRows.reduce((s, r) => s + r.rowH, 0) + 1.5;
-  doc.setDrawColor(80, 80, 80);
-  doc.setLineWidth(0.3);
-  doc.rect(margin, y, contentW, bankBoxH, 'S');
-  doc.setFontSize(9);
-  doc.setFont('helvetica', 'bold');
-  doc.setTextColor(0, 0, 0);
-  doc.text('BANK ACCOUNT DETAILS FOR REFUND DISBURSEMENT', margin + 4, y + 6);
-
-  doc.setFontSize(8.5);
-  let by = y + 12;
-  for (const { bl1, lines1, bl2, lines2, rowH } of bRows) {
-    doc.setFont('helvetica', 'normal');
-    doc.setTextColor(60, 60, 60);
-    doc.text(bl1, margin + 4, by);
+    const bankBoxH = 11.5 + bRows.reduce((s, r) => s + r.rowH, 0) + 1.5;
+    doc.setDrawColor(80, 80, 80);
+    doc.setLineWidth(0.3);
+    doc.rect(margin, y, contentW, bankBoxH, 'S');
+    doc.setFontSize(9);
     doc.setFont('helvetica', 'bold');
     doc.setTextColor(0, 0, 0);
-    doc.text(lines1, leftValX, by);
+    doc.text('BANK ACCOUNT DETAILS FOR REFUND DISBURSEMENT', margin + 4, y + 6);
 
-    doc.setFont('helvetica', 'normal');
-    doc.setTextColor(60, 60, 60);
-    doc.text(bl2, col2X, by);
-    doc.setFont('helvetica', 'bold');
-    doc.setTextColor(0, 0, 0);
-    doc.text(lines2, rightValX, by);
-    by += rowH;
+    doc.setFontSize(8.5);
+    let by = y + 12;
+    for (const { bl1, lines1, bl2, lines2, rowH } of bRows) {
+      doc.setFont('helvetica', 'normal');
+      doc.setTextColor(60, 60, 60);
+      doc.text(bl1, margin + 4, by);
+      doc.setFont('helvetica', 'bold');
+      doc.setTextColor(0, 0, 0);
+      doc.text(lines1, leftValX, by);
+
+      doc.setFont('helvetica', 'normal');
+      doc.setTextColor(60, 60, 60);
+      doc.text(bl2, col2X, by);
+      doc.setFont('helvetica', 'bold');
+      doc.setTextColor(0, 0, 0);
+      doc.text(lines2, rightValX, by);
+      by += rowH;
+    }
+
+    y += bankBoxH + 6;
   }
 
-  y += bankBoxH + 6;
-
-  // Declaration
+  // Declaration / Application Body
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(8);
-  doc.setTextColor(40, 40, 40);
-  const decl = doc.splitTextToSize(
-    'Declaration: I hereby request the College Accounts Department to verify the above semester-wise academic fee details against my enclosed/official fee receipts and process the applicable adjustment/refund pursuant to Hon\'ble Supreme Court Judgment 2026 INSC 1120 and Hon\'ble Calcutta High Court Order in MAT 268/2026.',
-    contentW
-  );
+  doc.setFontSize(8.5);
+  doc.setTextColor(30, 30, 30);
+  let declText;
+  if (hasCashRefund) {
+    declText =
+      'Declaration: I hereby request the College Accounts Department to verify the above semester-wise academic fee details against my enclosed/official fee receipts and process the applicable adjustment/refund pursuant to Hon\'ble Supreme Court Judgment 2026 INSC 1120 and Hon\'ble Calcutta High Court Order in MAT 268/2026.';
+  } else if (remainingPayable > 0) {
+    const semLabel = summary.adjustedSem ? `${summary.adjustedSem}th Semester` : 'next unpaid semester';
+    declText = `Application / Request: I hereby request the College Accounts Department to verify the above semester-wise academic fee details against my enclosed/official fee receipts, adjust the excess amount of ${rs(summary.grossRefundable)} towards my ${semLabel} fee, and update the college fee portal to reflect the remaining payable balance of ${rs(remainingPayable)} so that I may complete the payment, pursuant to Hon'ble Supreme Court Judgment 2026 INSC 1120 and Hon'ble Calcutta High Court Order in MAT 268/2026.`;
+  } else if (summary.adjustedSem) {
+    declText = `Application / Request: I hereby request the College Accounts Department to verify the above semester-wise academic fee details against my enclosed/official fee receipts, adjust the excess amount of ${rs(summary.grossRefundable)} against my ${summary.adjustedSem}th Semester fee, and update my ${summary.adjustedSem}th Semester fee status on the college portal as Fully Settled (Nil Balance), pursuant to Hon'ble Supreme Court Judgment 2026 INSC 1120 and Hon'ble Calcutta High Court Order in MAT 268/2026.`;
+  } else {
+    declText =
+      'Application / Request: I hereby request the College Accounts Department to verify the above semester-wise academic fee details against my enclosed/official fee receipts and update my fee ledger on the college portal as Fully Settled (No Pending Dues / Nil Refund), pursuant to Hon\'ble Supreme Court Judgment 2026 INSC 1120 and Hon\'ble Calcutta High Court Order in MAT 268/2026.';
+  }
+  const decl = doc.splitTextToSize(declText, contentW);
   doc.text(decl, margin, y);
 
   // Signature Block: Student Signature on left, blank Date dash on right
