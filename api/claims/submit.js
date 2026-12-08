@@ -115,7 +115,6 @@ export default async function handler(req, res) {
     const isTfw = isTfwPetitioner(userRecord);
     const verifiedReceipts = sanitizeVerifiedReceipts(rawReceipts);
     const branchGroup = mapDeptToStreamGroup(rawDept);
-    const bankDetails = validateBankDetails(rawBank);
     const customFeeEntry =
       typeof findCustomFeeEntry === 'function'
         ? await findCustomFeeEntry(db, { uid: decoded.uid, docId: userRecord.id, email })
@@ -129,6 +128,7 @@ export default async function handler(req, res) {
       customFees,
       customFeeNote,
     });
+    const bankDetails = summary.netCashRefundDue > 0 ? validateBankDetails(rawBank) : null;
     const editDiff = computeEditDiff(summary.breakdown, verifiedReceipts);
     const exceedsUnverifiedRevised = summary.breakdown.some(
       (r) => !verifiedReceipts?.[r.sem] && r.actualPaid > r.revisedFee

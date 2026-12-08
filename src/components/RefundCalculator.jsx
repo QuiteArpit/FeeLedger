@@ -164,8 +164,9 @@ export function RefundCalculator({
     () => computeEditDiff(summary.breakdown, verifiedSems),
     [summary.breakdown, verifiedSems]
   );
-  const hasActualEdits = editDiff.list.length > 0;
+    const hasActualEdits = editDiff.list.length > 0;
   const requiresReason = hasActualEdits || needsBypassReason;
+  const requiresBankDetails = Number(summary.netCashRefundDue || 0) > 0;
 
   const handleContinueBypass = () => {
     setBypassContinued(true);
@@ -426,20 +427,22 @@ export function RefundCalculator({
       );
       return;
     }
-    const acct = bank.accountNumber.replace(/\s+/g, '');
-    const confirmAcct = bank.confirmAccountNumber.replace(/\s+/g, '');
-    if (!/^\d{6,20}$/.test(acct)) {
-      setSubmitError('Enter a valid Bank Account Number (6–20 digits).');
-      return;
-    }
-    if (acct !== confirmAcct) {
-      setSubmitError('Bank Account Number and Confirm Account Number do not match.');
-      return;
-    }
-    const ifsc = bank.ifsc.trim().toUpperCase();
-    if (!/^[A-Z]{4}0[A-Z0-9]{6}$/.test(ifsc)) {
-      setSubmitError('Enter a valid 11-character IFSC Code (e.g. SBIN0001234).');
-      return;
+    if (requiresBankDetails) {
+      const acct = bank.accountNumber.replace(/\s+/g, '');
+      const confirmAcct = bank.confirmAccountNumber.replace(/\s+/g, '');
+      if (!/^\d{6,20}$/.test(acct)) {
+        setSubmitError('Enter a valid Bank Account Number (6–20 digits).');
+        return;
+      }
+      if (acct !== confirmAcct) {
+        setSubmitError('Bank Account Number and Confirm Account Number do not match.');
+        return;
+      }
+      const ifsc = bank.ifsc.trim().toUpperCase();
+      if (!/^[A-Z]{4}0[A-Z0-9]{6}$/.test(ifsc)) {
+        setSubmitError('Enter a valid 11-character IFSC Code (e.g. SBIN0001234).');
+        return;
+      }
     }
 
     setShowSubmitModal(true);
@@ -466,7 +469,9 @@ export function RefundCalculator({
           branchGroup,
           isTfw,
           semesterInputs: inputs,
-          bankDetails: { ...bank, accountNumber: acct, confirmAccountNumber: confirmAcct, ifsc },
+          bankDetails: requiresBankDetails
+            ? { ...bank, accountNumber: acct, confirmAccountNumber: confirmAcct, ifsc }
+            : null,
           wasEdited: requiresReason,
           editReason: requiresReason ? editReason.trim() : '',
           verifiedReceipts: verifiedSems,
@@ -1017,137 +1022,163 @@ export function RefundCalculator({
             </div>
           </div>
 
-          {/* Refund Bank Details */}
-          <div className="bg-white dark:bg-[#0c101a] border border-slate-200 dark:border-slate-800 rounded-xl p-5 print-card">
-            <div className="flex items-center gap-2 mb-4">
-              <Landmark className="w-4 h-4 text-saffron-500" />
-              <h3 className="font-bold text-slate-900 dark:text-white text-sm sm:text-base">
-                Bank Account Details for Refund Disbursement
-              </h3>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm">
-              <div>
-                <label className="block text-xs font-semibold text-slate-500 mb-1">
-                  Account Holder Name *
-                </label>
-                <input
-                  type="text"
-                  required
-                  disabled={isLocked}
-                  value={bank.accountName}
-                  onChange={(e) => setBank({ ...bank, accountName: e.target.value })}
-                  placeholder="As per bank passbook"
-                  className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-[#07080d] border border-slate-300 dark:border-slate-700 disabled:opacity-70"
-                />
+          {/* Refund Bank Details (only when net cash refund > 0; otherwise Portal Adjustment / Settlement notice) */}
+          {requiresBankDetails ? (
+            <div className="bg-white dark:bg-[#0c101a] border border-slate-200 dark:border-slate-800 rounded-xl p-5 print-card">
+              <div className="flex items-center gap-2 mb-4">
+                <Landmark className="w-4 h-4 text-saffron-500" />
+                <h3 className="font-bold text-slate-900 dark:text-white text-sm sm:text-base">
+                  Bank Account Details for Refund Disbursement
+                </h3>
               </div>
 
-              <div>
-                <label className="block text-xs font-semibold text-slate-500 mb-1">
-                  Account Type *
-                </label>
-                <select
-                  disabled={isLocked}
-                  value={bank.accountType}
-                  onChange={(e) => setBank({ ...bank, accountType: e.target.value })}
-                  className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-[#07080d] border border-slate-300 dark:border-slate-700 disabled:opacity-70"
-                >
-                  <option value="Savings">Savings Account</option>
-                  <option value="Current">Current Account</option>
-                </select>
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-500 mb-1">
-                  Bank Account Number *
-                </label>
-                <input
-                  type="text"
-                  required
-                  disabled={isLocked}
-                  value={bank.accountNumber}
-                  onChange={(e) => setBank({ ...bank, accountNumber: e.target.value })}
-                  placeholder="Enter account number"
-                  className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-[#07080d] border border-slate-300 dark:border-slate-700 disabled:opacity-70"
-                />
-              </div>
-
-              {!isLocked && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm">
                 <div>
                   <label className="block text-xs font-semibold text-slate-500 mb-1">
-                    Confirm Account Number *
+                    Account Holder Name *
                   </label>
                   <input
                     type="text"
                     required
-                    value={bank.confirmAccountNumber}
-                    onChange={(e) => setBank({ ...bank, confirmAccountNumber: e.target.value })}
-                    placeholder="Re-enter account number"
-                    className="field-input tabular-nums w-full px-3 py-2 text-sm"
+                    disabled={isLocked}
+                    value={bank.accountName}
+                    onChange={(e) => setBank({ ...bank, accountName: e.target.value })}
+                    placeholder="As per bank passbook"
+                    className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-[#07080d] border border-slate-300 dark:border-slate-700 disabled:opacity-70"
                   />
-                  {bank.confirmAccountNumber && (
-                    <p
-                      className={`text-[11px] mt-1 font-medium ${
-                        bank.accountNumber.replace(/\s+/g, '') === bank.confirmAccountNumber.replace(/\s+/g, '')
-                          ? 'text-emerald-600 dark:text-emerald-400'
-                          : 'text-red-500'
-                      }`}
-                    >
-                      {bank.accountNumber.replace(/\s+/g, '') === bank.confirmAccountNumber.replace(/\s+/g, '')
-                        ? 'Account numbers match'
-                        : 'Account numbers do not match'}
-                    </p>
-                  )}
                 </div>
-              )}
 
-              <div>
-                <label className="block text-xs font-semibold text-slate-500 mb-1">
-                  Bank Name *
-                </label>
-                <input
-                  type="text"
-                  required
-                  disabled={isLocked}
-                  value={bank.bankName}
-                  onChange={(e) => setBank({ ...bank, bankName: e.target.value })}
-                  placeholder="e.g. State Bank of India"
-                  className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-[#07080d] border border-slate-300 dark:border-slate-700 disabled:opacity-70"
-                />
-              </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-500 mb-1">
+                    Account Type *
+                  </label>
+                  <select
+                    disabled={isLocked}
+                    value={bank.accountType}
+                    onChange={(e) => setBank({ ...bank, accountType: e.target.value })}
+                    className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-[#07080d] border border-slate-300 dark:border-slate-700 disabled:opacity-70"
+                  >
+                    <option value="Savings">Savings Account</option>
+                    <option value="Current">Current Account</option>
+                  </select>
+                </div>
 
-              <div>
-                <label className="block text-xs font-semibold text-slate-500 mb-1">
-                  IFSC Code *
-                </label>
-                <input
-                  type="text"
-                  required
-                  maxLength={11}
-                  disabled={isLocked}
-                  value={bank.ifsc}
-                  onChange={(e) => setBank({ ...bank, ifsc: e.target.value.toUpperCase() })}
-                  placeholder="e.g. SBIN0001234"
-                  className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-[#07080d] border border-slate-300 dark:border-slate-700 uppercase disabled:opacity-70"
-                />
-              </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-500 mb-1">
+                    Bank Account Number *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    disabled={isLocked}
+                    value={bank.accountNumber}
+                    onChange={(e) => setBank({ ...bank, accountNumber: e.target.value })}
+                    placeholder="Enter account number"
+                    className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-[#07080d] border border-slate-300 dark:border-slate-700 disabled:opacity-70"
+                  />
+                </div>
 
-              <div className="sm:col-span-2">
-                <label className="block text-xs font-semibold text-slate-500 mb-1">
-                  Bank Branch Name *
-                </label>
-                <input
-                  type="text"
-                  required
-                  disabled={isLocked}
-                  value={bank.branch}
-                  onChange={(e) => setBank({ ...bank, branch: e.target.value })}
-                  placeholder="e.g. Durgapur City Centre"
-                  className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-[#07080d] border border-slate-300 dark:border-slate-700 disabled:opacity-70"
-                />
+                {!isLocked && (
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-500 mb-1">
+                      Confirm Account Number *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={bank.confirmAccountNumber}
+                      onChange={(e) => setBank({ ...bank, confirmAccountNumber: e.target.value })}
+                      placeholder="Re-enter account number"
+                      className="field-input tabular-nums w-full px-3 py-2 text-sm"
+                    />
+                    {bank.confirmAccountNumber && (
+                      <p
+                        className={`text-[11px] mt-1 font-medium ${
+                          bank.accountNumber.replace(/\s+/g, '') === bank.confirmAccountNumber.replace(/\s+/g, '')
+                            ? 'text-emerald-600 dark:text-emerald-400'
+                            : 'text-red-500'
+                        }`}
+                      >
+                        {bank.accountNumber.replace(/\s+/g, '') === bank.confirmAccountNumber.replace(/\s+/g, '')
+                          ? 'Account numbers match'
+                          : 'Account numbers do not match'}
+                      </p>
+                    )}
+                  </div>
+                )}
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-500 mb-1">
+                    Bank Name *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    disabled={isLocked}
+                    value={bank.bankName}
+                    onChange={(e) => setBank({ ...bank, bankName: e.target.value })}
+                    placeholder="e.g. State Bank of India"
+                    className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-[#07080d] border border-slate-300 dark:border-slate-700 disabled:opacity-70"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-500 mb-1">
+                    IFSC Code *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    maxLength={11}
+                    disabled={isLocked}
+                    value={bank.ifsc}
+                    onChange={(e) => setBank({ ...bank, ifsc: e.target.value.toUpperCase() })}
+                    placeholder="e.g. SBIN0001234"
+                    className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-[#07080d] border border-slate-300 dark:border-slate-700 uppercase disabled:opacity-70"
+                  />
+                </div>
+
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-semibold text-slate-500 mb-1">
+                    Bank Branch Name *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    disabled={isLocked}
+                    value={bank.branch}
+                    onChange={(e) => setBank({ ...bank, branch: e.target.value })}
+                    placeholder="e.g. Durgapur City Centre"
+                    className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-[#07080d] border border-slate-300 dark:border-slate-700 disabled:opacity-70"
+                  />
+                </div>
               </div>
             </div>
-          </div>
+          ) : (
+            <div className="bg-white dark:bg-[#0c101a] border border-slate-200 dark:border-slate-800 rounded-xl p-5 print-card">
+              <div className="flex items-center gap-2 mb-2">
+                <Landmark className="w-4 h-4 text-emerald-500" />
+                <h3 className="font-bold text-slate-900 dark:text-white text-sm sm:text-base">
+                  No Bank Details Required — Portal Fee Adjustment / Settlement Statement
+                </h3>
+              </div>
+              <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                {summary.remainingSeventhSemPayable > 0 ? (
+                  <>
+                    Your net cash refund is <strong>₹0</strong> because your total excess of{' '}
+                    <strong>{inr(summary.grossRefundable)}</strong> is adjusted against your{' '}
+                    <strong>{summary.adjustedSem}th Semester</strong> fee, leaving a remaining payable balance of{' '}
+                    <strong>{inr(summary.remainingSeventhSemPayable)}</strong>. Your generated Claim Sheet will omit bank details and request the College Accounts Department to update the portal so you can pay the remaining balance.
+                  </>
+                ) : (
+                  <>
+                    Your net cash refund is <strong>₹0</strong> and your remaining payable balance is{' '}
+                    <strong>₹0</strong>. Your generated Claim Sheet will omit bank details and request the College Accounts Department to mark your fee ledger on the college portal as <strong>Fully Settled</strong>.
+                  </>
+                )}
+              </p>
+            </div>
+          )}
 
           {submitError && (
             <div className="no-print p-3.5 rounded-xl border bg-red-500/10 border-red-500/30 text-red-600 dark:text-red-400 text-sm flex items-center gap-2">
@@ -1197,19 +1228,33 @@ export function RefundCalculator({
                   <span className="tabular-nums font-bold text-saffron-500">{inr(summary.grossRefundable)}</span>
                 </div>
                 <div className="flex justify-between">
-                  <span className="text-slate-500">Net Remainder Eligible:</span>
-                  <span className="tabular-nums font-bold text-slate-900 dark:text-white">{inr(summary.netCashRefundDue)}</span>
-                </div>
-                <div className="flex justify-between pt-1 border-t border-slate-200 dark:border-slate-800">
-                  <span className="text-slate-500">Bank Account:</span>
-                  <span className="tabular-nums font-semibold text-slate-900 dark:text-white">
-                    {bank.accountNumber.replace(/\s+/g, '')} ({bank.ifsc.trim().toUpperCase()})
+                  <span className="text-slate-500">
+                    {requiresBankDetails
+                      ? 'Net Remainder Eligible:'
+                      : summary.remainingSeventhSemPayable > 0
+                      ? `Remaining ${summary.adjustedSem}th Sem Payable:`
+                      : 'Portal Settlement Status:'}
+                  </span>
+                  <span className="tabular-nums font-bold text-slate-900 dark:text-white">
+                    {requiresBankDetails
+                      ? inr(summary.netCashRefundDue)
+                      : summary.remainingSeventhSemPayable > 0
+                      ? inr(summary.remainingSeventhSemPayable)
+                      : 'Settled (₹0)'}
                   </span>
                 </div>
+                {requiresBankDetails && (
+                  <div className="flex justify-between pt-1 border-t border-slate-200 dark:border-slate-800">
+                    <span className="text-slate-500">Bank Account:</span>
+                    <span className="tabular-nums font-semibold text-slate-900 dark:text-white">
+                      {bank.accountNumber.replace(/\s+/g, '')} ({bank.ifsc.trim().toUpperCase()})
+                    </span>
+                  </div>
+                )}
               </div>
 
               <p className="text-xs text-slate-600 dark:text-slate-300">
-                Once submitted, your claim and bank details will be <strong>permanently locked</strong> to your account and cannot be edited without contacting the Core 0 Legal Team to reset your record.
+                Once submitted, your claim details will be <strong>permanently locked</strong> to your account and cannot be edited without contacting the Core 0 Legal Team to reset your record.
               </p>
 
               <div className="flex justify-end gap-2 pt-1">
