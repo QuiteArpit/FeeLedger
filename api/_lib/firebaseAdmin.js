@@ -3,6 +3,7 @@ import path from 'node:path';
 import { cert, getApp, getApps, initializeApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
 import { getFirestore } from 'firebase-admin/firestore';
+import { isTfwPetitioner } from '../../src/constants/feeTables.js';
 import { isAdminRole, isFounderRole } from '../../src/constants/roles.js';
 
 function loadServiceAccountCredential() {
@@ -172,6 +173,17 @@ export function normalizePetitionerRecord(data = {}) {
     phone: String(data.phone || data.contactNo || data.mobile || ''),
     collegeRoll: String(data.collegeRoll || ''),
     universityRoll: String(data.universityRoll || data.rollNo || ''),
+    parentName: String(
+      data.fatherName ||
+        data.fathersName ||
+        data['Father Name'] ||
+        data["Father's Name"] ||
+        data.parentName ||
+        data.guardianName ||
+        ''
+    ).trim(),
+    gender: String(data.Gender || data.gender || '').trim(),
+    isTfw: isTfwPetitioner(data),
     department,
     petitionGroup: String(
       data.group || data.phase || data.petitionNumber || data.collectionName || ''

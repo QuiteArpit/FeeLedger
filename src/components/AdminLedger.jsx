@@ -9,6 +9,7 @@ import {
   Download,
   FileCheck2,
   FileDown,
+  FileText,
   Landmark,
   Layers,
   List,
@@ -27,6 +28,8 @@ import {
   STREAM_GROUPS,
   computeCustomSemesterFees,
   formatDepartmentAbbrev,
+  formatDepartmentFull,
+  getOriginalBonafideBreakdown,
   mapDeptToStreamGroup,
 } from '../constants/feeTables.js';
 import { AdminOverrideModal, PetitionerSearchInput } from './AdminOverrideModal.jsx';
@@ -174,6 +177,33 @@ export function AdminLedger({ isFounder = false }) {
   const [cfNote, setCfNote] = useState('');
   const [petitionerDirectory, setPetitionerDirectory] = useState(null);
   const [defaultersCache, setDefaultersCache] = useState(null);
+
+  // Admin Bonafide Generator state
+  const [showBonafideModal, setShowBonafideModal] = useState(false);
+  const [bfLoading, setBfLoading] = useState(false);
+  const [bfGenerating, setBfGenerating] = useState(false);
+  const [bfError, setBfError] = useState('');
+  const [bfSearch, setBfSearch] = useState('');
+  const [bfPetitioners, setBfPetitioners] = useState([]);
+  const [bfSelectedPetitioner, setBfSelectedPetitioner] = useState(null);
+  const [bfStudentName, setBfStudentName] = useState('');
+  const [bfParentName, setBfParentName] = useState('');
+  const [bfRelation, setBfRelation] = useState('son');
+  const [bfCollegeRoll, setBfCollegeRoll] = useState('');
+  const [bfDepartment, setBfDepartment] = useState('');
+  const [bfBranchGroup, setBfBranchGroup] = useState('GROUP_A');
+  const [bfSem, setBfSem] = useState(7);
+  const [bfIsTfw, setBfIsTfw] = useState(false);
+  const [bfRefNo, setBfRefNo] = useState('');
+  const [bfDateStr, setBfDateStr] = useState('');
+  const [bfIncludeFine, setBfIncludeFine] = useState(false);
+  const [bfFineLabel, setBfFineLabel] = useState('LATE FINE');
+  const [bfFineAmount, setBfFineAmount] = useState('0');
+  const [bfIncludeHostel, setBfIncludeHostel] = useState(false);
+  const [bfHostelMessCharge, setBfHostelMessCharge] = useState('33000');
+  const [bfHostelSeatRent, setBfHostelSeatRent] = useState('10000');
+  const [bfHostelFollowingFee, setBfHostelFollowingFee] = useState('37500');
+  const [bfFollowingSemMode, setBfFollowingSemMode] = useState('NEW');
 
   const fetchClaims = async () => {
     setLoading(true);
@@ -688,6 +718,121 @@ export function AdminLedger({ isFounder = false }) {
     }
   };
 
+  const formatTodayDdMmYyyy = () => {
+    const d = new Date();
+    return `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(
+      2,
+      '0'
+    )}/${d.getFullYear()}`;
+  };
+
+  const openBonafideModal = async () => {
+    setShowBonafideModal(true);
+    setBfError('');
+    setBfDateStr(formatTodayDdMmYyyy());
+    setBfLoading(true);
+    try {
+      const needsDir = petitionerDirectory === null;
+      const data = needsDir
+        ? await apiFetch('/api/admin/custom-fees?includePetitioners=1')
+        : null;
+      const baseList = needsDir
+        ? data.petitioners || []
+        : petitionerDirectory.map((p) => ({
+            ...p,
+            branchGroup: p.branchGroup || mapDeptToStreamGroup(p.department || ''),
+          }));
+      if (needsDir) setPetitionerDirectory(baseList);
+      setBfPetitioners(baseList);
+    } catch (err) {
+      setBfError(err.message);
+    } finally {
+      setBfLoading(false);
+    }
+  };
+
+  const filteredBfPetitioners = useMemo(
+    () => bfPetitioners.filter((p) => matchesPetitionerQuery(p, bfSearch)),
+    [bfPetitioners, bfSearch]
+  );
+
+  const selectBonafidePetitioner = (p) => {
+    setBfSelectedPetitioner(p);
+    setBfStudentName(String(p.name || '').toUpperCase());
+    setBfParentName(String(p.parentName || '').toUpperCase());
+    const g = String(p.gender || '').trim().toLowerCase();
+    setBfRelation(g === 'female' || g === 'f' ? 'daughter' : 'son');
+    setBfCollegeRoll(String(p.collegeRoll || ''));
+    setBfDepartment(formatDepartmentFull(p.department || ''));
+    setBfBranchGroup(p.branchGroup || mapDeptToStreamGroup(p.department || ''));
+    setBfIsTfw(Boolean(p.isTfw));
+    setBfRefNo(`BCR/BNK/2026-2027/${p.collegeRoll || '0000000'}`);
+  };
+
+  const bfPreview = useMemo(
+    () =>
+      getOriginalBonafideBreakdown(bfBranchGroup, bfSem, {
+        isTfw: bfIsTfw,
+        includeFine: bfIncludeFine,
+        fineLabel: bfFineLabel,
+        fineAmount: bfFineAmount,
+        includeHostel: bfIncludeHostel,
+        hostelMessCharge: bfHostelMessCharge,
+        hostelSeatRent: bfHostelSeatRent,
+        hostelFollowingFee: bfHostelFollowingFee,
+        followingSemMode: bfFollowingSemMode,
+      }),
+    [
+      bfBranchGroup,
+      bfSem,
+      bfIsTfw,
+      bfIncludeFine,
+      bfFineLabel,
+      bfFineAmount,
+      bfIncludeHostel,
+      bfHostelMessCharge,
+      bfHostelSeatRent,
+      bfHostelFollowingFee,
+      bfFollowingSemMode,
+    ]
+  );
+
+  const handleGenerateBonafide = async () => {
+    if (!bfStudentName.trim() || !bfParentName.trim()) {
+      setBfError('Student Name and Parent Name are required to generate the Bonafide.');
+      return;
+    }
+    setBfError('');
+    setBfGenerating(true);
+    try {
+      const { downloadBonafidePdf } = await import('../utils/bonafidePdfGenerator.js');
+      await downloadBonafidePdf({
+        studentName: bfStudentName,
+        parentName: bfParentName,
+        relation: bfRelation,
+        collegeRoll: bfCollegeRoll,
+        department: bfDepartment,
+        branchGroup: bfBranchGroup,
+        sem: bfSem,
+        isTfw: bfIsTfw,
+        includeFine: bfIncludeFine,
+        fineLabel: bfFineLabel,
+        fineAmount: bfFineAmount,
+        includeHostel: bfIncludeHostel,
+        hostelMessCharge: bfHostelMessCharge,
+        hostelSeatRent: bfHostelSeatRent,
+        hostelFollowingFee: bfHostelFollowingFee,
+        followingSemMode: bfFollowingSemMode,
+        refNo: bfRefNo,
+        dateStr: bfDateStr,
+      });
+    } catch (err) {
+      setBfError(err.message || 'Failed to generate Bonafide PDF.');
+    } finally {
+      setBfGenerating(false);
+    }
+  };
+
   const toggleCsvKey = (key) => {
     setSelectedCsvKeys((prev) =>
       prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key]
@@ -856,6 +1001,14 @@ export function AdminLedger({ isFounder = false }) {
                 <Layers className="w-3.5 h-3.5" /> Dept / TFW
               </button>
             </div>
+            <button
+              type="button"
+              onClick={openBonafideModal}
+              disabled={loading}
+              className="btn-press px-3 py-2 rounded-lg border border-sky-500/40 bg-sky-500/10 text-sky-700 dark:text-sky-300 hover:bg-sky-500/20 text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              <FileText className="w-3.5 h-3.5" /> Bonafide
+            </button>
             <button
               type="button"
               onClick={openCustomFeeModal}
@@ -1784,6 +1937,308 @@ export function AdminLedger({ isFounder = false }) {
       </AdminOverrideModal>
 
       {/* Export CSV Column Selector Modal */}
+      <AdminOverrideModal
+        open={showBonafideModal}
+        onClose={() => setShowBonafideModal(false)}
+        icon={FileText}
+        iconColorClass="text-sky-500"
+        title="Loan Candidate Bonafide Generator"
+        subtitle="Generate an official Certificate of Expenditure using the Old (Original) fee structure, keeping BCREC letterhead, stamp & signature intact."
+        error={bfError}
+        loading={bfLoading}
+        maxWidthClass="max-w-3xl"
+      >
+        <div className="space-y-4">
+          <PetitionerSearchInput
+            value={bfSearch}
+            onChange={setBfSearch}
+            placeholder="Search petitioner by name, roll no, email, or branch..."
+          />
+
+          <div className="border border-slate-200 dark:border-slate-800 rounded-xl divide-y divide-slate-200 dark:divide-slate-800 max-h-44 overflow-y-auto">
+            {filteredBfPetitioners.length === 0 ? (
+              <div className="p-4 text-center text-xs text-slate-500">
+                No matching petitioners found. You can also enter student details manually below.
+              </div>
+            ) : (
+              filteredBfPetitioners.slice(0, 50).map((p) => {
+                const isSel = bfSelectedPetitioner?.id === p.id;
+                return (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => selectBonafidePetitioner(p)}
+                    className={`w-full text-left px-3.5 py-2 text-xs flex items-center justify-between gap-2 hover:bg-slate-50 dark:hover:bg-white/[0.03] ${
+                      isSel ? 'bg-sky-500/10' : ''
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <div className="font-semibold text-slate-900 dark:text-white truncate">
+                        {p.name}
+                      </div>
+                      <div className="text-[11px] text-slate-500 truncate">
+                        Col: {p.collegeRoll || '-'} · Uni: {p.universityRoll || '-'} ·{' '}
+                        {formatDepartmentAbbrev(p.department || '-')}
+                        {p.isTfw ? ' · TFW' : ''}
+                      </div>
+                    </div>
+                    <span className="text-[10px] font-semibold text-sky-600 dark:text-sky-400 shrink-0">
+                      {isSel ? 'Selected' : 'Select'}
+                    </span>
+                  </button>
+                );
+              })
+            )}
+          </div>
+
+          <div className="rounded-xl border border-sky-500/30 bg-sky-500/[0.04] p-4 space-y-3 text-xs">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div>
+                <label className="block text-slate-500 mb-1">Student Name *</label>
+                <input
+                  type="text"
+                  value={bfStudentName}
+                  onChange={(e) => setBfStudentName(e.target.value)}
+                  placeholder="e.g. ARPIT MISHRA"
+                  className="w-full px-3 py-1.5 rounded-lg bg-white dark:bg-[#07080d] border border-slate-300 dark:border-slate-700 font-semibold uppercase"
+                />
+              </div>
+              <div>
+                <label className="block text-slate-500 mb-1">Relation</label>
+                <select
+                  value={bfRelation}
+                  onChange={(e) => setBfRelation(e.target.value)}
+                  className="w-full px-3 py-1.5 rounded-lg bg-white dark:bg-[#07080d] border border-slate-300 dark:border-slate-700 font-semibold"
+                >
+                  <option value="son">Son of</option>
+                  <option value="daughter">Daughter of</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-slate-500 mb-1">Parent&apos;s Name *</label>
+                <input
+                  type="text"
+                  value={bfParentName}
+                  onChange={(e) => setBfParentName(e.target.value)}
+                  placeholder="e.g. TARKESHWAR MISHRA"
+                  className="w-full px-3 py-1.5 rounded-lg bg-white dark:bg-[#07080d] border border-slate-300 dark:border-slate-700 font-semibold uppercase"
+                />
+              </div>
+              <div>
+                <label className="block text-slate-500 mb-1">College Roll No.</label>
+                <input
+                  type="text"
+                  value={bfCollegeRoll}
+                  onChange={(e) => {
+                    const v = e.target.value;
+                    setBfCollegeRoll(v);
+                    setBfRefNo(`BCR/BNK/2026-2027/${v || '0000000'}`);
+                  }}
+                  placeholder="e.g. 2303114"
+                  className="w-full px-3 py-1.5 rounded-lg bg-white dark:bg-[#07080d] border border-slate-300 dark:border-slate-700 font-semibold tabular-nums"
+                />
+              </div>
+              <div>
+                <label className="block text-slate-500 mb-1">Department Full Name</label>
+                <input
+                  type="text"
+                  value={bfDepartment}
+                  onChange={(e) => setBfDepartment(e.target.value)}
+                  placeholder="Computer Science and Engineering"
+                  className="w-full px-3 py-1.5 rounded-lg bg-white dark:bg-[#07080d] border border-slate-300 dark:border-slate-700 font-semibold"
+                />
+              </div>
+              <div>
+                <label className="block text-slate-500 mb-1">Fee Stream Group</label>
+                <select
+                  value={bfBranchGroup}
+                  onChange={(e) => setBfBranchGroup(e.target.value)}
+                  className="w-full px-3 py-1.5 rounded-lg bg-white dark:bg-[#07080d] border border-slate-300 dark:border-slate-700 font-semibold"
+                >
+                  <option value="GROUP_A">Group A (CSE / IT / ECE)</option>
+                  <option value="GROUP_B">Group B (EE / ME / CE / CSD / AIML / DS)</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-slate-500 mb-1">Semester</label>
+                <select
+                  value={bfSem}
+                  onChange={(e) => setBfSem(Number(e.target.value))}
+                  className="w-full px-3 py-1.5 rounded-lg bg-white dark:bg-[#07080d] border border-slate-300 dark:border-slate-700 font-semibold"
+                >
+                  {SEMESTERS.map(({ sem, label }) => (
+                    <option key={sem} value={sem}>
+                      {label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-slate-500 mb-1">Ref No.</label>
+                <input
+                  type="text"
+                  value={bfRefNo}
+                  onChange={(e) => setBfRefNo(e.target.value)}
+                  placeholder="BCR/BNK/2026-2027/2303114"
+                  className="w-full px-3 py-1.5 rounded-lg bg-white dark:bg-[#07080d] border border-slate-300 dark:border-slate-700 font-semibold tabular-nums"
+                />
+              </div>
+              <div>
+                <label className="block text-slate-500 mb-1">Following Sem Total</label>
+                <select
+                  value={bfFollowingSemMode}
+                  onChange={(e) => setBfFollowingSemMode(e.target.value)}
+                  className="w-full px-3 py-1.5 rounded-lg bg-white dark:bg-[#07080d] border border-slate-300 dark:border-slate-700 font-semibold"
+                >
+                  <option value="NEW">New Fee Structure (Default)</option>
+                  <option value="OLD">Old Fee Structure</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-slate-500 mb-1">Generation Date</label>
+                <input
+                  type="text"
+                  value={bfDateStr}
+                  onChange={(e) => setBfDateStr(e.target.value)}
+                  className="w-full px-3 py-1.5 rounded-lg bg-white dark:bg-[#07080d] border border-slate-300 dark:border-slate-700 font-semibold tabular-nums"
+                />
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-4 pt-1 border-t border-sky-500/20">
+              <label className="inline-flex items-center gap-2 cursor-pointer font-semibold text-slate-700 dark:text-slate-200">
+                <input
+                  type="checkbox"
+                  checked={bfIsTfw}
+                  onChange={(e) => setBfIsTfw(e.target.checked)}
+                  className="rounded border-slate-300 dark:border-slate-700 text-sky-500"
+                />
+                TFW Student (No Tuition Fee)
+              </label>
+
+              <label className="inline-flex items-center gap-2 cursor-pointer font-semibold text-slate-700 dark:text-slate-200">
+                <input
+                  type="checkbox"
+                  checked={bfIncludeHostel}
+                  onChange={(e) => setBfIncludeHostel(e.target.checked)}
+                  className="rounded border-slate-300 dark:border-slate-700 text-sky-500"
+                />
+                Hostel Student
+              </label>
+
+              <label className="inline-flex items-center gap-2 cursor-pointer font-semibold text-slate-700 dark:text-slate-200">
+                <input
+                  type="checkbox"
+                  checked={bfIncludeFine}
+                  onChange={(e) => setBfIncludeFine(e.target.checked)}
+                  className="rounded border-slate-300 dark:border-slate-700 text-sky-500"
+                />
+                Include Fine / Custom Charge
+              </label>
+
+              {bfIncludeFine && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    type="text"
+                    value={bfFineLabel}
+                    onChange={(e) => setBfFineLabel(e.target.value)}
+                    placeholder="Fine Label (e.g. LATE FINE)"
+                    className="w-44 px-2.5 py-1 rounded-lg bg-white dark:bg-[#07080d] border border-slate-300 dark:border-slate-700 font-semibold uppercase"
+                  />
+                  <input
+                    type="number"
+                    min="0"
+                    value={bfFineAmount}
+                    onChange={(e) => setBfFineAmount(e.target.value)}
+                    placeholder="Amount"
+                    className="w-28 px-2.5 py-1 rounded-lg bg-white dark:bg-[#07080d] border border-slate-300 dark:border-slate-700 font-semibold tabular-nums"
+                  />
+                </div>
+              )}
+            </div>
+
+            {bfIncludeHostel && (
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1 border-t border-sky-500/20">
+                <div>
+                  <label className="block text-slate-500 mb-1">Hostel Mess Charge (₹)</label>
+                  <input
+                    type="number"
+                    min="0"
+                    value={bfHostelMessCharge}
+                    onChange={(e) => setBfHostelMessCharge(e.target.value)}
+                    className="w-full px-2.5 py-1 rounded-lg bg-white dark:bg-[#07080d] border border-slate-300 dark:border-slate-700 font-semibold tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label className="block text-slate-500 mb-1">Hostel Seat Rent (₹)</label>
+                  <input
+                    type="number"
+                    min="0"
+                    value={bfHostelSeatRent}
+                    onChange={(e) => setBfHostelSeatRent(e.target.value)}
+                    className="w-full px-2.5 py-1 rounded-lg bg-white dark:bg-[#07080d] border border-slate-300 dark:border-slate-700 font-semibold tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label className="block text-slate-500 mb-1">Next Sem Hostel Charge (₹)</label>
+                  <input
+                    type="number"
+                    min="0"
+                    value={bfHostelFollowingFee}
+                    onChange={(e) => setBfHostelFollowingFee(e.target.value)}
+                    className="w-full px-2.5 py-1 rounded-lg bg-white dark:bg-[#07080d] border border-slate-300 dark:border-slate-700 font-semibold tabular-nums"
+                  />
+                </div>
+              </div>
+            )}
+
+            <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#07080d] p-3">
+              <div className="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-2">
+                <span>Old (Original) Fee Breakdown Preview — {bfPreview.sem}th Sem</span>
+                {bfPreview.followingSemFee > 0 && (
+                  <span>
+                    Next Sem ({bfPreview.sem + 1}th · {bfPreview.followingSemMode}):{' '}
+                    {inr(bfPreview.followingSemFee)}
+                    {bfPreview.followingSemHostelFee > 0 ? ` + ${inr(bfPreview.followingSemHostelFee)}` : ''}
+                  </span>
+                )}
+              </div>
+              <div className="space-y-1 text-xs">
+                {bfPreview.items.map((it, idx) => (
+                  <div key={idx} className="flex justify-between tabular-nums">
+                    <span className="text-slate-600 dark:text-slate-300">{it.head}</span>
+                    <span className="font-semibold text-slate-900 dark:text-white">{inr(it.amount)}</span>
+                  </div>
+                ))}
+                <div className="flex justify-between pt-1.5 mt-1.5 border-t border-slate-200 dark:border-slate-800 font-bold tabular-nums">
+                  <span>Total</span>
+                  <span className="text-sky-600 dark:text-sky-400">{inr(bfPreview.total)}</span>
+                </div>
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setShowBonafideModal(false)}
+                className="px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 font-semibold hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={bfGenerating}
+                onClick={handleGenerateBonafide}
+                className="btn-press px-4 py-2 rounded-lg bg-sky-600 hover:bg-sky-700 disabled:opacity-50 text-white font-semibold inline-flex items-center gap-1.5"
+              >
+                {bfGenerating ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
+                {bfGenerating ? 'Generating...' : 'Download Bonafide PDF'}
+              </button>
+            </div>
+          </div>
+        </div>
+      </AdminOverrideModal>
+
       {showCourtPdfModal &&
         createPortal(
           <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 pb-[calc(1rem+env(safe-area-inset-bottom,0px))]">
