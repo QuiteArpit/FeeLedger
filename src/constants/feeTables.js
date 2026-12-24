@@ -248,6 +248,93 @@ export function formatDepartmentAbbrev(deptStr = '') {
   return raw;
 }
 
+const FULL_DEPT_BY_ABBR = {
+  'B.Tech. CSE': 'Computer Science and Engineering',
+  'B.Tech. IT': 'Information Technology',
+  'B.Tech. ECE': 'Electronics and Communication Engineering',
+  'B.Tech. EE': 'Electrical Engineering',
+  'B.Tech. ME': 'Mechanical Engineering',
+  'B.Tech. CE': 'Civil Engineering',
+  'B.Tech. CSD': 'Computer Science and Design',
+  'B.Tech. CSE(AIML)': 'Computer Science and Engineering (AI & ML)',
+  'B.Tech. CSE(DS)': 'Computer Science and Engineering (Data Science)',
+};
+
+export function formatDepartmentFull(deptStr = '') {
+  const abbr = formatDepartmentAbbrev(deptStr);
+  return FULL_DEPT_BY_ABBR[abbr] || String(deptStr || '').trim() || 'Engineering';
+}
+
+/**
+ * Returns the Old (Original) fee breakdown items for a Bonafide / Certificate of Expenditure.
+ */
+export function getOriginalBonafideBreakdown(
+  branchGroup = 'GROUP_A',
+  sem = 7,
+  {
+    isTfw = false,
+    customFees = null,
+    includeFine = false,
+    fineLabel = 'LATE FINE',
+    fineAmount = 0,
+    includeHostel = false,
+    hostelMessCharge = 33000,
+    hostelSeatRent = 10000,
+    hostelFollowingFee = 37500,
+    followingSemMode = 'NEW',
+  } = {}
+) {
+  const s = Math.max(2, Math.min(8, Number(sem) || 7));
+  const fees = getSemesterFees(branchGroup, isTfw, customFees);
+  const masterOriginal = Number(fees[s]?.original || 0);
+
+  const items = [{ head: 'EXAMINATION FEES OF MAKAUT', amount: 1200 }];
+  if (includeHostel) {
+    const mess = Math.max(0, Math.round(Number(hostelMessCharge) || 0));
+    const seat = Math.max(0, Math.round(Number(hostelSeatRent) || 0));
+    if (mess > 0) items.push({ head: 'HOSTEL MESS CHARGE', amount: mess });
+    if (seat > 0) items.push({ head: 'HOSTEL SEAT RENT', amount: seat });
+  }
+  items.push({ head: 'LIBRARY FEES', amount: 750 });
+  if (s === 5) {
+    items.push({ head: 'PROFESSIONAL TRAINING FEES', amount: 2000 });
+  }
+  items.push({ head: 'STUDENT WELFARE FUND', amount: 500 });
+
+  const nonTuitionSum =
+    1200 + 750 + 500 + (s === 5 ? 2000 : 0);
+  const tuition = Math.max(0, masterOriginal - nonTuitionSum);
+  if (tuition > 0) {
+    items.push({ head: 'TUITION FEES', amount: tuition });
+  }
+
+  const cleanFineAmt = includeFine ? Math.max(0, Math.round(Number(fineAmount) || 0)) : 0;
+  if (cleanFineAmt > 0) {
+    items.push({
+      head: String(fineLabel || 'LATE FINE').trim().toUpperCase() || 'LATE FINE',
+      amount: cleanFineAmt,
+    });
+  }
+
+  const total = items.reduce((sum, it) => sum + it.amount, 0);
+  const nextMaster = s < 8 ? fees[s + 1] : null;
+  const useNewFollowing = String(followingSemMode || 'NEW').toUpperCase() !== 'OLD';
+  const followingSemFee = nextMaster
+    ? Number(useNewFollowing ? nextMaster.revised : nextMaster.original) || 0
+    : 0;
+  const followingSemHostelFee =
+    s < 8 && includeHostel ? Math.max(0, Math.round(Number(hostelFollowingFee) || 0)) : 0;
+
+  return {
+    sem: s,
+    items,
+    total,
+    followingSemFee,
+    followingSemHostelFee,
+    followingSemMode: useNewFollowing ? 'NEW' : 'OLD',
+  };
+}
+
 /**
  * Preloads Semesters 2-6 as PAID_REVISED and Semester 7 as NOT_PAID.
  */

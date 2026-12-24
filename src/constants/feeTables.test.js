@@ -6,6 +6,7 @@ import {
   computeCustomSemesterFees,
   computeEditDiff,
   formatDepartmentAbbrev,
+  getOriginalBonafideBreakdown,
   isTfwPetitioner,
   mapDeptToStreamGroup,
 } from './feeTables.js';
@@ -237,5 +238,30 @@ describe('calculateRefundSummary', () => {
     expect(res.adjustedSem).toBe(8);
     expect(res.originalSeventhSemFee).toBe(30000);
     expect(res.adjustedForSeventhSem).toBe(25575);
+  });
+
+  it('computes Old (Original) Bonafide breakdown with optional custom fine, hostel, and followingSemMode', () => {
+    const b7 = getOriginalBonafideBreakdown('GROUP_A', 7, {
+      includeFine: true,
+      fineLabel: 'LATE FINE',
+      fineAmount: 1500,
+    });
+    expect(b7.total).toBe(49750 + 1500);
+    expect(b7.followingSemFee).toBe(72025); // defaults to NEW
+    expect(b7.items.find((i) => i.head === 'TUITION FEES')?.amount).toBe(47300);
+    expect(b7.items.find((i) => i.head === 'LATE FINE')?.amount).toBe(1500);
+
+    const b7HostelOld = getOriginalBonafideBreakdown('GROUP_B', 7, {
+      includeHostel: true,
+      followingSemMode: 'OLD',
+    });
+    expect(b7HostelOld.total).toBe(45450 + 33000 + 10000);
+    expect(b7HostelOld.followingSemFee).toBe(45450);
+    expect(b7HostelOld.followingSemHostelFee).toBe(37500);
+
+    const b5Tfw = getOriginalBonafideBreakdown('GROUP_B', 5, { isTfw: true });
+    expect(b5Tfw.total).toBe(4450);
+    expect(b5Tfw.items.find((i) => i.head === 'PROFESSIONAL TRAINING FEES')?.amount).toBe(2000);
+    expect(b5Tfw.items.find((i) => i.head === 'TUITION FEES')).toBeUndefined();
   });
 });
