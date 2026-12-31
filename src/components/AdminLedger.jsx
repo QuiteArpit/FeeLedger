@@ -14,11 +14,13 @@ import {
   Layers,
   List,
   Loader2,
+  Lock,
   RefreshCw,
   Search,
   ShieldCheck,
   SlidersHorizontal,
   Trash2,
+  Unlock,
   UserPlus,
   X,
 } from 'lucide-react';
@@ -114,7 +116,7 @@ async function apiFetch(url, options = {}) {
   return data;
 }
 
-export function AdminLedger({ isFounder = false }) {
+export function AdminLedger({ isFounder = false, onClaimsMutated }) {
   const [claims, setClaims] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -161,6 +163,9 @@ export function AdminLedger({ isFounder = false }) {
 
   // Admin & Founder Custom Fees / Concession state
   const [showCustomFeeModal, setShowCustomFeeModal] = useState(false);
+  const [unlockingAll, setUnlockingAll] = useState(false);
+  const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
+  const [mobileToolsOpen, setMobileToolsOpen] = useState(false);
   const [cfLoading, setCfLoading] = useState(false);
   const [cfSaving, setCfSaving] = useState(false);
   const [cfError, setCfError] = useState('');
@@ -235,8 +240,56 @@ export function AdminLedger({ isFounder = false }) {
         body: JSON.stringify({ uid }),
       });
       setClaims((prev) => prev.filter((c) => (c.id || c.uid) !== uid));
+      onClaimsMutated?.();
     } catch (err) {
       alert(err.message);
+    }
+  };
+
+  const toggleUserUnlock = async (uid, name, currentlyUnlocked) => {
+    const action = currentlyUnlocked ? 'lock' : 'unlock';
+    const promptMsg = currentlyUnlocked
+      ? `Re-lock claim for ${name || uid}?`
+      : `Unlock claim for ${name || uid} so they can edit their response? It will automatically re-lock when they submit again.`;
+    if (!window.confirm(promptMsg)) return;
+    try {
+      const res = await apiFetch('/api/admin/claims', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action, uid }),
+      });
+      setClaims((prev) =>
+        prev.map((c) =>
+          (c.id || c.uid) === uid ? { ...c, unlockedForEdit: Boolean(res.unlockedForEdit) } : c
+        )
+      );
+      onClaimsMutated?.();
+    } catch (err) {
+      alert(err.message);
+    }
+  };
+
+  const unlockAllClaims = async () => {
+    if (
+      !window.confirm(
+        `Unlock ALL ${claims.length} submitted claims for editing? Each student's claim will automatically re-lock when they submit again.`
+      )
+    ) {
+      return;
+    }
+    setUnlockingAll(true);
+    try {
+      await apiFetch('/api/admin/claims', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'unlock_all' }),
+      });
+      setClaims((prev) => prev.map((c) => ({ ...c, unlockedForEdit: true })));
+      onClaimsMutated?.();
+    } catch (err) {
+      alert(err.message);
+    } finally {
+      setUnlockingAll(false);
     }
   };
 
@@ -273,6 +326,8 @@ export function AdminLedger({ isFounder = false }) {
       );
     });
   }, [claims, queryText, editFilter, phaseFilter, deptFilter, tfwFilter]);
+
+  const totalTfwCount = useMemo(() => claims.filter((c) => c.isTfw).length, [claims]);
 
   const totals = useMemo(() => {
     return filtered.reduce(
@@ -869,87 +924,277 @@ export function AdminLedger({ isFounder = false }) {
 
   return (
     <div className="space-y-5">
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
-        <div className="bg-white dark:bg-[#0c101a] border border-slate-200 dark:border-slate-800 rounded-xl p-4">
-          <div className="text-xs text-slate-500">Claims Shown</div>
-          <div className="tabular-nums text-xl font-bold mt-1">{filtered.length}</div>
+      {/* Top Admin Header & Primary Actions */}
+      <div className="bg-white dark:bg-[#0c101a] border border-slate-200/90 dark:border-slate-800 rounded-2xl p-4 sm:p-5 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+          <h2 className="text-base sm:text-lg font-extrabold tracking-tight text-slate-900 dark:text-white">
+            Admin Fee Ledger
+          </h2>
+          <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
+            {claims.length} total claims · {filtered.length} shown
+            {hasActiveFilters ? ' (filtered)' : ''}
+          </p>
         </div>
-        <div className="bg-white dark:bg-[#0c101a] border border-slate-200 dark:border-slate-800 rounded-xl p-4">
-          <div className="text-xs text-slate-500">Manually Edited</div>
-          <div className="tabular-nums text-xl font-bold text-amber-500 mt-1">{totals.edited}</div>
-        </div>
-        <div className="bg-white dark:bg-[#0c101a] border border-slate-200 dark:border-slate-800 rounded-xl p-4">
-          <div className="text-xs text-slate-500">Total Late Fine</div>
-          <div className="tabular-nums text-xl font-bold text-rose-500 mt-1">{inr(totals.fine)}</div>
-        </div>
-        <div className="bg-white dark:bg-[#0c101a] border border-slate-200 dark:border-slate-800 rounded-xl p-4">
-          <div className="text-xs text-slate-500">Excess With College</div>
-          <div className="tabular-nums text-xl font-bold text-emerald-500 mt-1">{inr(totals.gross)}</div>
-        </div>
-        <div className="bg-white dark:bg-[#0c101a] border border-slate-200 dark:border-slate-800 rounded-xl p-4">
-          <div className="text-xs text-slate-500">Total Next Sem Adj.</div>
-          <div className="tabular-nums text-xl font-bold mt-1">{inr(totals.adjusted)}</div>
-        </div>
-        <div className="bg-white dark:bg-[#0c101a] border border-slate-200 dark:border-slate-800 rounded-xl p-4">
-          <div className="text-xs text-slate-500">Total Net Remainder</div>
-          <div className="tabular-nums text-xl font-bold text-saffron-500 mt-1">{inr(totals.net)}</div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setShowCourtPdfModal(true)}
+            disabled={loading || filtered.length === 0 || downloadingPdf}
+            className="btn-press px-3.5 py-2 rounded-xl border border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20 text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed"
+          >
+            <Download className="w-3.5 h-3.5" /> Download PDF
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowCsvModal(true)}
+            disabled={loading}
+            className="btn-press px-3.5 py-2 rounded-xl bg-saffron-500 hover:bg-saffron-600 text-white text-xs font-semibold inline-flex items-center gap-1.5 shadow-sm shadow-saffron-500/20 disabled:opacity-50 disabled:cursor-not-allowed"
+          >
+            <Download className="w-3.5 h-3.5" /> Export CSV
+          </button>
+          <button
+            type="button"
+            onClick={fetchClaims}
+            disabled={loading}
+            className="btn-press px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold inline-flex items-center gap-1.5 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50 disabled:cursor-not-allowed"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} /> Refresh
+          </button>
         </div>
       </div>
 
-      <div className="flex flex-col gap-3">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-2 flex-1 min-w-[240px]">
-            <div className="relative flex-1 min-w-[200px] max-w-xs">
-              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-              <input
-                type="text"
-                value={queryText}
-                onChange={(e) => setQueryText(e.target.value)}
-                placeholder="Search name, roll, branch, WPA..."
-                className="w-full pl-9 pr-3 py-2 rounded-xl bg-white dark:bg-navy-900 border border-slate-300 dark:border-slate-700 text-sm"
-              />
+      {/* KPI Summary Cards */}
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 sm:gap-3">
+        <button
+          type="button"
+          onClick={() => hasActiveFilters && clearAllFilters()}
+          title={hasActiveFilters ? 'Click to clear active filters' : undefined}
+          className={`min-w-0 text-left bg-white dark:bg-[#0c101a] border rounded-2xl p-3 sm:p-4 transition-all ${
+            hasActiveFilters
+              ? 'border-saffron-500/40 hover:border-saffron-500 cursor-pointer'
+              : 'border-slate-200/90 dark:border-slate-800 cursor-default'
+          }`}
+        >
+          <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400 truncate">
+            Claims Shown
+          </div>
+          <div className="tabular-nums text-base sm:text-xl font-extrabold text-slate-900 dark:text-white mt-1 truncate">
+            {filtered.length}
+          </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setEditFilter((prev) => (prev === 'EDITED' ? 'ALL' : 'EDITED'))}
+          title="Click to filter manually edited claims"
+          className={`min-w-0 text-left bg-white dark:bg-[#0c101a] border rounded-2xl p-3 sm:p-4 transition-all cursor-pointer ${
+            editFilter === 'EDITED'
+              ? 'border-amber-500 ring-2 ring-amber-500/20'
+              : 'border-slate-200/90 dark:border-slate-800 hover:border-amber-500/50'
+          }`}
+        >
+          <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400 flex items-center justify-between gap-1">
+            <span className="truncate">Manually Edited</span>
+            {editFilter === 'EDITED' && (
+              <span className="text-[9px] font-bold uppercase text-amber-500 shrink-0">Active</span>
+            )}
+          </div>
+          <div className="tabular-nums text-base sm:text-xl font-extrabold text-amber-500 mt-1 truncate">
+            {totals.edited}
+          </div>
+        </button>
+
+        <div className="min-w-0 bg-white dark:bg-[#0c101a] border border-slate-200/90 dark:border-slate-800 rounded-2xl p-3 sm:p-4">
+          <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400 truncate">
+            Total Late Fine
+          </div>
+          <div className="tabular-nums text-base sm:text-xl font-extrabold text-rose-500 mt-1 truncate">
+            {inr(totals.fine)}
+          </div>
+        </div>
+
+        <div className="min-w-0 bg-white dark:bg-[#0c101a] border border-slate-200/90 dark:border-slate-800 rounded-2xl p-3 sm:p-4">
+          <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400 truncate">
+            Excess With College
+          </div>
+          <div className="tabular-nums text-base sm:text-xl font-extrabold text-emerald-500 mt-1 truncate">
+            {inr(totals.gross)}
+          </div>
+        </div>
+
+        <div className="min-w-0 bg-white dark:bg-[#0c101a] border border-slate-200/90 dark:border-slate-800 rounded-2xl p-3 sm:p-4">
+          <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400 truncate">
+            Total Next Sem Adj.
+          </div>
+          <div className="tabular-nums text-base sm:text-xl font-extrabold text-slate-900 dark:text-white mt-1 truncate">
+            {inr(totals.adjusted)}
+          </div>
+        </div>
+
+        <div className="min-w-0 bg-white dark:bg-[#0c101a] border border-slate-200/90 dark:border-slate-800 rounded-2xl p-3 sm:p-4">
+          <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400 truncate">
+            Total Net Remainder
+          </div>
+          <div className="tabular-nums text-base sm:text-xl font-extrabold text-saffron-500 mt-1 truncate">
+            {inr(totals.net)}
+          </div>
+        </div>
+      </div>
+
+      {/* Search, Filters, View Switcher & Override Tools */}
+      <div className="bg-white dark:bg-[#0c101a] border border-slate-200/90 dark:border-slate-800 rounded-2xl p-3.5 sm:p-4 space-y-3 shadow-sm">
+        {/* Row 1: Search + TFW + View Switcher */}
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-2.5 sm:gap-3">
+          <div className="relative flex-1">
+            <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              value={queryText}
+              onChange={(e) => setQueryText(e.target.value)}
+              placeholder="Search name, roll no., branch, WPA..."
+              className="w-full pl-10 pr-3 py-2 sm:py-2.5 rounded-xl bg-slate-50 dark:bg-[#07080d] border border-slate-200 dark:border-slate-700/80 text-sm text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:border-saffron-500 focus:ring-2 focus:ring-saffron-500/20"
+            />
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                setViewMode('LIST');
+                setTfwFilter((prev) => (prev === 'TFW' ? 'ALL' : 'TFW'));
+              }}
+              title="Toggle TFW students list"
+              className={`btn-press inline-flex items-center gap-1.5 px-3 py-1.5 sm:py-2 rounded-xl border text-xs font-semibold transition-all ${
+                tfwFilter === 'TFW'
+                  ? 'bg-indigo-600 border-indigo-600 text-white shadow-sm shadow-indigo-600/25'
+                  : 'bg-indigo-500/10 border-indigo-500/35 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-500/20'
+              }`}
+            >
+              <span>TFW</span>
+              <span
+                className={`tabular-nums px-1.5 py-0.5 rounded-md text-[10px] font-bold ${
+                  tfwFilter === 'TFW'
+                    ? 'bg-white/20 text-white'
+                    : 'bg-indigo-500/15 text-indigo-700 dark:text-indigo-200'
+                }`}
+              >
+                {totalTfwCount}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setMobileFiltersOpen((p) => !p)}
+              className={`md:hidden btn-press inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border text-xs font-semibold ${
+                mobileFiltersOpen || hasActiveFilters
+                  ? 'border-saffron-500/50 bg-saffron-500/10 text-saffron-600 dark:text-saffron-300'
+                  : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+              }`}
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5" />
+              <span>Filters</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setMobileToolsOpen((p) => !p)}
+              className={`md:hidden btn-press inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border text-xs font-semibold ${
+                mobileToolsOpen
+                  ? 'border-violet-500/50 bg-violet-500/10 text-violet-600 dark:text-violet-300'
+                  : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+              }`}
+            >
+              <span>Tools</span>
+              {mobileToolsOpen ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+            </button>
+
+            <div className="inline-flex rounded-xl border border-slate-200 dark:border-slate-700/80 bg-slate-50 dark:bg-[#07080d] p-1 text-[11px] sm:text-xs font-semibold">
+              <button
+                type="button"
+                onClick={() => setViewMode('LIST')}
+                className={`inline-flex items-center gap-1 px-2.5 sm:px-3 py-1.5 rounded-lg whitespace-nowrap transition-colors ${
+                  viewMode === 'LIST'
+                    ? 'bg-saffron-500 text-white shadow-sm'
+                    : 'text-slate-600 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-800'
+                }`}
+              >
+                <List className="w-3.5 h-3.5" /> List
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode('PHASE')}
+                className={`inline-flex items-center gap-1 px-2.5 sm:px-3 py-1.5 rounded-lg whitespace-nowrap transition-colors ${
+                  viewMode === 'PHASE'
+                    ? 'bg-saffron-500 text-white shadow-sm'
+                    : 'text-slate-600 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-800'
+                }`}
+              >
+                <Layers className="w-3.5 h-3.5" /> WPA Phase
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode('CATEGORY')}
+                className={`inline-flex items-center gap-1 px-2.5 sm:px-3 py-1.5 rounded-lg whitespace-nowrap transition-colors ${
+                  viewMode === 'CATEGORY'
+                    ? 'bg-saffron-500 text-white shadow-sm'
+                    : 'text-slate-600 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-800'
+                }`}
+              >
+                <Layers className="w-3.5 h-3.5" /> Dept / TFW
+              </button>
             </div>
-            <select
-              value={phaseFilter}
-              onChange={(e) => setPhaseFilter(e.target.value)}
-              aria-label="Filter by WPA Petition Group"
-              className="px-3 py-2 rounded-xl bg-white dark:bg-navy-900 border border-slate-300 dark:border-slate-700 text-xs sm:text-sm"
-            >
-              <option value="ALL">All WPA Groups</option>
-              {filterOptions.phases.map((p) => (
-                <option key={p} value={p}>
-                  {p}
-                </option>
-              ))}
-            </select>
-            <select
-              value={deptFilter}
-              onChange={(e) => setDeptFilter(e.target.value)}
-              aria-label="Filter by Department"
-              className="px-3 py-2 rounded-xl bg-white dark:bg-navy-900 border border-slate-300 dark:border-slate-700 text-xs sm:text-sm"
-            >
-              <option value="ALL">All Departments</option>
-              {filterOptions.depts.map((d) => (
-                <option key={d} value={d}>
-                  {d}
-                </option>
-              ))}
-            </select>
-            <select
-              value={tfwFilter}
-              onChange={(e) => setTfwFilter(e.target.value)}
-              aria-label="Filter by TFW Category"
-              className="px-3 py-2 rounded-xl bg-white dark:bg-navy-900 border border-slate-300 dark:border-slate-700 text-xs sm:text-sm"
-            >
-              <option value="ALL">All Categories</option>
-              <option value="TFW">TFW Only</option>
-              <option value="REGULAR">Regular Only</option>
-            </select>
+          </div>
+        </div>
+
+        {/* Row 2: Filter Dropdowns (Collapsible on mobile, always visible on md+) */}
+        <div
+          className={`${
+            mobileFiltersOpen ? 'grid' : 'hidden md:grid'
+          } grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5`}
+        >
+          <select
+            value={phaseFilter}
+            onChange={(e) => setPhaseFilter(e.target.value)}
+            aria-label="Filter by WPA Petition Group"
+            className="w-full min-w-0 px-3 py-2 rounded-xl bg-slate-50 dark:bg-[#07080d] border border-slate-200 dark:border-slate-700/80 text-xs sm:text-sm"
+          >
+            <option value="ALL">All WPA Groups</option>
+            {filterOptions.phases.map((p) => (
+              <option key={p} value={p}>
+                {p}
+              </option>
+            ))}
+          </select>
+          <select
+            value={deptFilter}
+            onChange={(e) => setDeptFilter(e.target.value)}
+            aria-label="Filter by Department"
+            className="w-full min-w-0 px-3 py-2 rounded-xl bg-slate-50 dark:bg-[#07080d] border border-slate-200 dark:border-slate-700/80 text-xs sm:text-sm"
+          >
+            <option value="ALL">All Departments</option>
+            {filterOptions.depts.map((d) => (
+              <option key={d} value={d}>
+                {d}
+              </option>
+            ))}
+          </select>
+          <select
+            value={tfwFilter}
+            onChange={(e) => setTfwFilter(e.target.value)}
+            aria-label="Filter by TFW Category"
+            className="w-full min-w-0 px-3 py-2 rounded-xl bg-slate-50 dark:bg-[#07080d] border border-slate-200 dark:border-slate-700/80 text-xs sm:text-sm"
+          >
+            <option value="ALL">All Categories</option>
+            <option value="TFW">TFW Only</option>
+            <option value="REGULAR">Regular Only</option>
+          </select>
+          <div className="flex items-center gap-2 min-w-0">
             <select
               value={editFilter}
               onChange={(e) => setEditFilter(e.target.value)}
               aria-label="Filter by Edit Status"
-              className="px-3 py-2 rounded-xl bg-white dark:bg-navy-900 border border-slate-300 dark:border-slate-700 text-xs sm:text-sm"
+              className="w-full min-w-0 px-3 py-2 rounded-xl bg-slate-50 dark:bg-[#07080d] border border-slate-200 dark:border-slate-700/80 text-xs sm:text-sm"
             >
               <option value="ALL">All Claims</option>
               <option value="EDITED">Edited Only</option>
@@ -958,54 +1203,26 @@ export function AdminLedger({ isFounder = false }) {
               <button
                 type="button"
                 onClick={clearAllFilters}
-                className="px-2.5 py-2 rounded-xl text-xs font-semibold text-saffron-500 hover:bg-saffron-500/10"
+                className="px-3 py-2 rounded-xl text-xs font-semibold text-saffron-500 hover:bg-saffron-500/10 shrink-0"
               >
                 Clear
               </button>
             )}
           </div>
+        </div>
 
+        {/* Row 3: Overrides, Certificates & Bulk Unlock (Collapsible on mobile, always visible on md+) */}
+        <div
+          className={`${
+            mobileToolsOpen ? 'flex' : 'hidden md:flex'
+          } border-t border-slate-100 dark:border-slate-800/80 pt-3 flex-wrap items-center justify-between gap-2`}
+        >
           <div className="flex flex-wrap items-center gap-2">
-            <div className="inline-flex rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-navy-900 p-0.5 text-xs font-semibold">
-              <button
-                type="button"
-                onClick={() => setViewMode('LIST')}
-                className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg transition-colors ${
-                  viewMode === 'LIST'
-                    ? 'bg-saffron-500 text-white'
-                    : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
-                }`}
-              >
-                <List className="w-3.5 h-3.5" /> List
-              </button>
-              <button
-                type="button"
-                onClick={() => setViewMode('PHASE')}
-                className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg transition-colors ${
-                  viewMode === 'PHASE'
-                    ? 'bg-saffron-500 text-white'
-                    : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
-                }`}
-              >
-                <Layers className="w-3.5 h-3.5" /> WPA Phase
-              </button>
-              <button
-                type="button"
-                onClick={() => setViewMode('CATEGORY')}
-                className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg transition-colors ${
-                  viewMode === 'CATEGORY'
-                    ? 'bg-saffron-500 text-white'
-                    : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
-                }`}
-              >
-                <Layers className="w-3.5 h-3.5" /> Dept / TFW
-              </button>
-            </div>
             <button
               type="button"
               onClick={openBonafideModal}
               disabled={loading}
-              className="btn-press px-3 py-2 rounded-lg border border-sky-500/40 bg-sky-500/10 text-sky-700 dark:text-sky-300 hover:bg-sky-500/20 text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed"
+              className="btn-press px-3 py-1.5 rounded-xl border border-sky-500/35 bg-sky-500/10 text-sky-700 dark:text-sky-300 hover:bg-sky-500/20 text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed"
             >
               <FileText className="w-3.5 h-3.5" /> Bonafide
             </button>
@@ -1013,7 +1230,7 @@ export function AdminLedger({ isFounder = false }) {
               type="button"
               onClick={openCustomFeeModal}
               disabled={loading}
-              className="btn-press px-3 py-2 rounded-lg border border-violet-500/40 bg-violet-500/10 text-violet-600 dark:text-violet-300 hover:bg-violet-500/20 text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed"
+              className="btn-press px-3 py-1.5 rounded-xl border border-violet-500/35 bg-violet-500/10 text-violet-600 dark:text-violet-300 hover:bg-violet-500/20 text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed"
             >
               <SlidersHorizontal className="w-3.5 h-3.5" /> Custom Fees
             </button>
@@ -1021,7 +1238,7 @@ export function AdminLedger({ isFounder = false }) {
               type="button"
               onClick={openBypassModal}
               disabled={loading}
-              className="btn-press px-3 py-2 rounded-lg border border-amber-500/40 bg-amber-500/10 text-amber-600 dark:text-amber-300 hover:bg-amber-500/20 text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed"
+              className="btn-press px-3 py-1.5 rounded-xl border border-amber-500/35 bg-amber-500/10 text-amber-600 dark:text-amber-300 hover:bg-amber-500/20 text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed"
             >
               <FileCheck2 className="w-3.5 h-3.5" /> Receipt Bypass
             </button>
@@ -1030,36 +1247,26 @@ export function AdminLedger({ isFounder = false }) {
                 type="button"
                 onClick={openWhitelistModal}
                 disabled={loading}
-                className="btn-press px-3 py-2 rounded-lg border border-indigo-500/40 bg-indigo-500/10 text-indigo-600 dark:text-indigo-300 hover:bg-indigo-500/20 text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed"
+                className="btn-press px-3 py-1.5 rounded-xl border border-indigo-500/35 bg-indigo-500/10 text-indigo-600 dark:text-indigo-300 hover:bg-indigo-500/20 text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 <ShieldCheck className="w-3.5 h-3.5" /> Whitelist Defaulters
               </button>
             )}
-            <button
-              type="button"
-              onClick={() => setShowCourtPdfModal(true)}
-              disabled={loading || filtered.length === 0 || downloadingPdf}
-              className="btn-press px-3 py-2 rounded-lg border border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20 text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed"
-            >
-              <Download className="w-3.5 h-3.5" /> Download PDF
-            </button>
-            <button
-              type="button"
-              onClick={() => setShowCsvModal(true)}
-              disabled={loading}
-              className="btn-press px-3.5 py-2 rounded-lg bg-saffron-500 hover:bg-saffron-600 text-white text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed"
-            >
-              <Download className="w-3.5 h-3.5" /> Export CSV
-            </button>
-            <button
-              type="button"
-              onClick={fetchClaims}
-              disabled={loading}
-              className="btn-press px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold inline-flex items-center gap-1.5 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50 disabled:cursor-not-allowed"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} /> Refresh
-            </button>
           </div>
+
+          <button
+            type="button"
+            onClick={unlockAllClaims}
+            disabled={loading || unlockingAll || claims.length === 0}
+            className="btn-press px-3 py-1.5 rounded-xl border border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300 hover:bg-amber-500/20 text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed"
+          >
+            {unlockingAll ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <Unlock className="w-3.5 h-3.5" />
+            )}
+            Unlock All for Edit
+          </button>
         </div>
       </div>
 
@@ -1071,7 +1278,93 @@ export function AdminLedger({ isFounder = false }) {
 
       {viewMode === 'LIST' ? (
         <>
-          <div className="bg-white dark:bg-[#0c101a] border border-slate-200 dark:border-slate-800 rounded-xl overflow-x-auto">
+          {/* Mobile Compact Claim Cards */}
+          <div className="md:hidden space-y-2.5">
+            {loading ? (
+              Array.from({ length: 4 }).map((_, i) => (
+                <div
+                  key={i}
+                  className="h-24 rounded-2xl bg-white dark:bg-[#0c101a] border border-slate-200 dark:border-slate-800 animate-pulse"
+                />
+              ))
+            ) : filtered.length === 0 ? (
+              <div className="bg-white dark:bg-[#0c101a] border border-slate-200 dark:border-slate-800 rounded-2xl p-6 text-center text-slate-500 text-xs">
+                <p>No claims match the current filter.</p>
+                {hasActiveFilters && (
+                  <button
+                    type="button"
+                    onClick={clearAllFilters}
+                    className="mt-2 text-xs font-semibold text-saffron-500 hover:underline"
+                  >
+                    Clear filters
+                  </button>
+                )}
+              </div>
+            ) : (
+              paginated.map((c) => (
+                <div
+                  key={c.uid}
+                  onClick={() => setSelectedClaim(c)}
+                  className="bg-white dark:bg-[#0c101a] border border-slate-200/90 dark:border-slate-800 rounded-2xl p-3.5 space-y-2.5 active:scale-[0.99] transition-transform cursor-pointer"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="font-bold text-sm text-slate-900 dark:text-white truncate">
+                        {c.name}
+                      </div>
+                      <div className="text-[11px] text-slate-500 tabular-nums truncate">
+                        {formatDepartmentAbbrev(c.department || c.branchGroup)} · Col: {c.collegeRoll || '-'}
+                        {c.petitionGroup ? ` · ${c.petitionGroup}` : ''}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1 shrink-0" onClick={(e) => e.stopPropagation()}>
+                      <button
+                        type="button"
+                        onClick={() => toggleUserUnlock(c.id || c.uid, c.name, Boolean(c.unlockedForEdit))}
+                        aria-label={c.unlockedForEdit ? 'Re-lock claim' : 'Unlock claim'}
+                        className={`p-1.5 rounded-lg ${
+                          c.unlockedForEdit
+                            ? 'text-amber-600 dark:text-amber-400 bg-amber-500/10'
+                            : 'text-slate-400 hover:text-amber-600'
+                        }`}
+                      >
+                        {c.unlockedForEdit ? <Lock className="w-4 h-4" /> : <Unlock className="w-4 h-4" />}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => deleteClaim(c.id || c.uid, c.name)}
+                        aria-label="Delete claim"
+                        className="p-1.5 rounded-lg text-slate-400 hover:text-red-500"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-2 pt-2 border-t border-slate-100 dark:border-slate-800/80 text-[11px]">
+                    <div>
+                      <span className="text-slate-400 block">Gross Excess</span>
+                      <span className="tabular-nums font-bold text-saffron-500">{inr(c.grossRefundable)}</span>
+                    </div>
+                    <div>
+                      <span className="text-slate-400 block">Next Sem Adj.</span>
+                      <span className="tabular-nums font-semibold text-slate-700 dark:text-slate-200">
+                        {inr(c.adjustedForSeventhSem)}
+                      </span>
+                    </div>
+                    <div className="text-right">
+                      <span className="text-slate-400 block">Net Remainder</span>
+                      <span className="tabular-nums font-bold text-slate-900 dark:text-white">
+                        {inr(c.netCashRefundDue)}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+
+          <div className="hidden md:block bg-white dark:bg-[#0c101a] border border-slate-200 dark:border-slate-800 rounded-2xl overflow-x-auto">
             <table className="w-full text-left text-sm">
               <thead className="bg-slate-50 dark:bg-navy-900 text-xs uppercase text-slate-500">
                 <tr>
@@ -1108,7 +1401,7 @@ export function AdminLedger({ isFounder = false }) {
                       </th>
                     );
                   })}
-                  <th className="px-4 py-3 text-right">Reset</th>
+                  <th className="px-4 py-3 text-right">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
@@ -1147,6 +1440,11 @@ export function AdminLedger({ isFounder = false }) {
                           {c.name}
                         </div>
                         <div className="text-xs text-slate-500">{c.email}</div>
+                        {c.unlockedForEdit && (
+                          <span className="inline-flex items-center gap-1 mt-0.5 mr-1 px-1.5 py-0.5 rounded text-[10px] font-bold bg-amber-500/15 text-amber-600 dark:text-amber-300 border border-amber-500/30">
+                            <Unlock className="w-2.5 h-2.5" /> EDIT UNLOCKED
+                          </span>
+                        )}
                         {c.wasEdited && (
                           <div className="text-[11px] text-amber-500 mt-0.5" title={c.editReason}>
                             Edited: {c.editReason}
@@ -1169,8 +1467,10 @@ export function AdminLedger({ isFounder = false }) {
                         <div>Uni: {c.universityRoll || '-'}</div>
                         <div className="text-slate-500">Col: {c.collegeRoll || '-'}</div>
                       </td>
-                      <td className="px-4 py-3 text-xs">
-                        <div>{c.department || c.branchGroup}</div>
+                      <td className="px-4 py-3 text-xs whitespace-nowrap">
+                        <div className="font-medium text-slate-800 dark:text-slate-200" title={c.department || c.branchGroup}>
+                          {formatDepartmentAbbrev(c.department || c.branchGroup)}
+                        </div>
                         <div className="flex items-center gap-1 mt-0.5">
                           {c.petitionGroup && (
                             <span className="text-[10px] text-slate-500">{c.petitionGroup}</span>
@@ -1188,15 +1488,39 @@ export function AdminLedger({ isFounder = false }) {
                       <td className="tabular-nums px-4 py-3 font-bold text-saffron-500">{inr(c.grossRefundable)}</td>
                       <td className="tabular-nums px-4 py-3">{inr(c.adjustedForSeventhSem)}</td>
                       <td className="tabular-nums px-4 py-3 font-semibold text-slate-900 dark:text-white">{inr(c.netCashRefundDue)}</td>
-                      <td className="px-4 py-3 text-right" onClick={(e) => e.stopPropagation()}>
-                        <button
-                          type="button"
-                          onClick={() => deleteClaim(c.id || c.uid, c.name)}
-                          title="Delete & reset claim so petitioner can re-submit"
-                          className="p-1.5 rounded-lg text-slate-400 hover:text-red-500 hover:bg-red-500/10"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
+                      <td className="px-4 py-3 text-right whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
+                        <div className="inline-flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              toggleUserUnlock(c.id || c.uid, c.name, Boolean(c.unlockedForEdit))
+                            }
+                            title={
+                              c.unlockedForEdit
+                                ? 'Re-lock claim'
+                                : 'Unlock claim for student edit (auto-locks on resubmit)'
+                            }
+                            className={`p-1.5 rounded-lg transition-colors ${
+                              c.unlockedForEdit
+                                ? 'text-amber-600 dark:text-amber-400 bg-amber-500/10 hover:bg-amber-500/20'
+                                : 'text-slate-400 hover:text-amber-600 dark:hover:text-amber-400 hover:bg-amber-500/10'
+                            }`}
+                          >
+                            {c.unlockedForEdit ? (
+                              <Lock className="w-4 h-4" />
+                            ) : (
+                              <Unlock className="w-4 h-4" />
+                            )}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => deleteClaim(c.id || c.uid, c.name)}
+                            title="Delete & reset claim so student can re-submit"
+                            className="p-1.5 rounded-lg text-slate-400 hover:text-red-500 hover:bg-red-500/10"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   ))

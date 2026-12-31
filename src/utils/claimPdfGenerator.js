@@ -28,15 +28,39 @@ export function buildOfficialClaimPdfDoc({ petitioner, summary, existingClaim, b
     petitioner.collectionName ||
     '-';
   const caseSerial = petitioner.caseSerialNumber || petitioner.serialNumber || '-';
+  const collegeName =
+    petitioner.collegeName ||
+    existingClaim?.collegeName ||
+    petitioner.college ||
+    '-';
+  const studentAddress =
+    petitioner.address ||
+    petitioner.Address ||
+    petitioner.addressDetails?.full ||
+    petitioner.addressDetails?.street ||
+    existingClaim?.address ||
+    '-';
+  const dob =
+    petitioner.dob ||
+    petitioner['Date of Birth'] ||
+    petitioner.dateOfBirth ||
+    existingClaim?.dob ||
+    '-';
+  const dateOfAdmission =
+    petitioner.dateOfAdmission ||
+    petitioner.admissionDate ||
+    petitioner['Date of Admission'] ||
+    existingClaim?.dateOfAdmission ||
+    '-';
 
   const hasCashRefund = Number(summary.netCashRefundDue || 0) > 0;
   const remainingPayable = Number(summary.remainingSeventhSemPayable || 0);
 
-  let y = 15;
+  let y = 13;
 
   // Formal Submission Header (Printer-friendly, no third-party branding)
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(12);
+  doc.setFontSize(11.5);
   doc.setTextColor(0, 0, 0);
   doc.text(
     hasCashRefund
@@ -46,12 +70,12 @@ export function buildOfficialClaimPdfDoc({ petitioner, summary, existingClaim, b
     y
   );
 
-  y += 5.5;
+  y += 4.8;
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(10);
-  doc.text('Dr. B.C. Roy Engineering College, Durgapur · B.Tech 2023–2027 Batch', margin, y);
+  doc.setFontSize(9.5);
+  doc.text('B.Tech 2023–2027 Batch', margin, y);
 
-  y += 5;
+  y += 4.5;
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(8);
   doc.setTextColor(30, 30, 30);
@@ -60,26 +84,27 @@ export function buildOfficialClaimPdfDoc({ petitioner, summary, existingClaim, b
     margin,
     y
   );
-  y += 4;
+  y += 3.8;
   doc.text(
     'and Hon\'ble Calcutta High Court Division Bench Order in MAT 268/2026 (dated 23.03.2026).',
     margin,
     y
   );
 
-  y += 4;
+  y += 3.2;
   doc.setDrawColor(0, 0, 0);
   doc.setLineWidth(0.5);
   doc.line(margin, y, pageW - margin, y);
 
   // Student Dossier (2-column grid)
-  y += 7;
+  y += 5.5;
   const isTfw = Boolean(summary?.isTfw ?? existingClaim?.isTfw);
   const hasCustomFees = Boolean(summary?.hasCustomFees ?? existingClaim?.hasCustomFees);
   const col2X = margin + contentW / 2 + 2;
   const rows = [
     ['Name:', studentName, 'Department:', dept],
     ['College Roll:', String(colRoll), 'University Roll:', String(uniRoll)],
+    ['DOB:', String(dob), 'Date of Admission:', String(dateOfAdmission)],
     ['Email:', email, 'Phone:', String(phone)],
     [
       'Fee Stream:',
@@ -91,25 +116,43 @@ export function buildOfficialClaimPdfDoc({ petitioner, summary, existingClaim, b
     ],
   ];
 
-  doc.setFontSize(9);
+  doc.setFontSize(9.5);
   for (const [l1, v1, l2, v2] of rows) {
     doc.setFont('helvetica', 'normal');
     doc.setTextColor(60, 60, 60);
     doc.text(l1, margin, y);
     doc.setFont('helvetica', 'bold');
     doc.setTextColor(0, 0, 0);
-    doc.text(String(v1).slice(0, 40), margin + 25, y);
+    doc.text(String(v1).slice(0, 40), margin + 27, y);
 
     doc.setFont('helvetica', 'normal');
     doc.setTextColor(60, 60, 60);
     doc.text(l2, col2X, y);
     doc.setFont('helvetica', 'bold');
     doc.setTextColor(0, 0, 0);
-    doc.text(String(v2).slice(0, 40), col2X + 29, y);
-    y += 6;
+    doc.text(String(v2).slice(0, 40), col2X + 31, y);
+    y += 5.4;
   }
 
-  y += 2;
+  // College Name (left) & Address (right, text-wrapped) on the same row
+  const leftColValX = margin + 27;
+  const leftColMaxW = col2X - leftColValX - 3;
+  const rightColValX = col2X + 31;
+  const rightColMaxW = pageW - margin - rightColValX;
+
+  doc.setFont('helvetica', 'normal');
+  doc.setTextColor(60, 60, 60);
+  doc.text('College Name:', margin, y);
+  doc.text('Address:', col2X, y);
+
+  doc.setFont('helvetica', 'bold');
+  doc.setTextColor(0, 0, 0);
+  const collegeLines = doc.splitTextToSize(String(collegeName || '-'), leftColMaxW);
+  const addressLines = doc.splitTextToSize(String(studentAddress || '-'), rightColMaxW);
+  doc.text(collegeLines, leftColValX, y);
+  doc.text(addressLines, rightColValX, y);
+
+  y += Math.max(collegeLines.length, addressLines.length) * 4.2 + 2.5;
 
   // Academic Fee Ledger Table (Crisp B&W, no heavy ink fills)
   const totalPaid = summary.breakdown.reduce((s, r) => s + r.actualPaid, 0);
@@ -122,8 +165,8 @@ export function buildOfficialClaimPdfDoc({ petitioner, summary, existingClaim, b
     theme: 'grid',
     styles: {
       font: 'helvetica',
-      fontSize: 8.5,
-      cellPadding: 2.8,
+      fontSize: 8,
+      cellPadding: 2.3,
       fillColor: [255, 255, 255],
       textColor: [0, 0, 0],
       lineColor: [80, 80, 80],
@@ -169,79 +212,79 @@ export function buildOfficialClaimPdfDoc({ petitioner, summary, existingClaim, b
     },
   });
 
-  y = doc.lastAutoTable.finalY + 7;
+  y = doc.lastAutoTable.finalY + 6;
 
   // Settlement Summary: Full-width emphasized outline card + 2 breakdown cards below (B&W printer-friendly)
   doc.setDrawColor(0, 0, 0);
   doc.setLineWidth(0.6);
-  doc.rect(margin, y, contentW, 17, 'S');
+  doc.rect(margin, y, contentW, 14.5, 'S');
   doc.setTextColor(0, 0, 0);
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(8);
-  doc.text('TOTAL EXCESS AMOUNT (2ND–8TH SEM)', margin + 4, y + 5.5);
-  doc.setFontSize(13);
-  doc.text(rs(summary.grossRefundable), margin + 4, y + 12.5);
-  doc.setFont('helvetica', 'normal');
   doc.setFontSize(7.5);
+  doc.text('TOTAL EXCESS AMOUNT (2ND–8TH SEM)', margin + 4, y + 4.8);
+  doc.setFontSize(12);
+  doc.text(rs(summary.grossRefundable), margin + 4, y + 11);
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(7.2);
   doc.setTextColor(50, 50, 50);
   doc.text(
     'Includes fines & arrears; to be adjusted against next unpaid sem with remainder refunded.',
     pageW - margin - 4,
-    y + 12,
+    y + 10.5,
     { align: 'right' }
   );
 
-  y += 19.5;
+  y += 16.5;
   const halfW = (contentW - 4) / 2;
   doc.setLineWidth(0.3);
 
   // Left Card: Next Sem Adjustment
   doc.setDrawColor(80, 80, 80);
-  doc.rect(margin, y, halfW, 17, 'S');
+  doc.rect(margin, y, halfW, 14.5, 'S');
   doc.setTextColor(60, 60, 60);
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(8);
+  doc.setFontSize(7.5);
   const adjLabel = summary.adjustedSem
     ? `${summary.adjustedSem}th Sem Fee Adjustment`
     : 'Next Sem Adjustment';
-  doc.text(adjLabel, margin + 4, y + 5.5);
+  doc.text(adjLabel, margin + 4, y + 4.8);
   doc.setTextColor(0, 0, 0);
-  doc.setFontSize(11.5);
+  doc.setFontSize(11);
   doc.text(
     summary.adjustedSem ? rs(summary.adjustedForSeventhSem) : 'Rs. 0 (All Sems Paid)',
     margin + 4,
-    y + 12.5
+    y + 11
   );
 
   // Right Card: Net Remainder Eligible OR Portal Balance / Settlement Status
   const rightX = margin + halfW + 4;
   doc.setDrawColor(80, 80, 80);
-  doc.rect(rightX, y, halfW, 17, 'S');
+  doc.rect(rightX, y, halfW, 14.5, 'S');
   doc.setTextColor(60, 60, 60);
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(7.5);
+  doc.setFontSize(7.2);
   if (hasCashRefund) {
-    doc.text('Net Remainder Eligible for Refund / Further Adjustment', rightX + 4, y + 5.5);
+    doc.text('Net Remainder Eligible for Refund / Further Adjustment', rightX + 4, y + 4.8);
     doc.setTextColor(0, 0, 0);
-    doc.setFontSize(11.5);
-    doc.text(rs(summary.netCashRefundDue), rightX + 4, y + 12.5);
+    doc.setFontSize(11);
+    doc.text(rs(summary.netCashRefundDue), rightX + 4, y + 11);
   } else if (remainingPayable > 0) {
     doc.text(
       `Remaining ${summary.adjustedSem ? `${summary.adjustedSem}th Sem ` : ''}Payable on Portal`,
       rightX + 4,
-      y + 5.5
+      y + 4.8
     );
     doc.setTextColor(0, 0, 0);
-    doc.setFontSize(11.5);
-    doc.text(rs(remainingPayable), rightX + 4, y + 12.5);
+    doc.setFontSize(11);
+    doc.text(rs(remainingPayable), rightX + 4, y + 11);
   } else {
-    doc.text('College Portal Settlement Status', rightX + 4, y + 5.5);
+    doc.text('College Portal Settlement Status', rightX + 4, y + 4.8);
     doc.setTextColor(0, 0, 0);
-    doc.setFontSize(10.5);
-    doc.text('Settled (Nil Refund / Nil Dues)', rightX + 4, y + 12.5);
+    doc.setFontSize(10);
+    doc.text('Settled (Nil Refund / Nil Dues)', rightX + 4, y + 11);
   }
 
-  y += 23;
+  y += 20;
 
   // Edit Audit Note (if edited)
   if (existingClaim?.wasEdited) {
@@ -304,43 +347,54 @@ export function buildOfficialClaimPdfDoc({ petitioner, summary, existingClaim, b
       by += rowH;
     }
 
-    y += bankBoxH + 6;
+    y += bankBoxH + 7;
+  } else {
+    y += 2;
   }
 
-  // Declaration / Application Body
-  doc.setFont('helvetica', 'normal');
+  // Declaration / Application Body (Bold heading, justified body, one-line space after above box)
+  doc.setFont('helvetica', 'bold');
   doc.setFontSize(8.5);
+  doc.setTextColor(0, 0, 0);
+  doc.text('Declaration:', margin, y);
+  y += 4.3;
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8);
   doc.setTextColor(30, 30, 30);
+  const formalDeclaration =
+    'I hereby declare that this statement is true, correct, and accurate to the best of my knowledge and belief.';
   let declText;
   if (hasCashRefund) {
-    declText =
-      'Declaration: I hereby request the College Accounts Department to verify the above semester-wise academic fee details against my enclosed/official fee receipts and process the applicable adjustment/refund pursuant to Hon\'ble Supreme Court Judgment 2026 INSC 1120 and Hon\'ble Calcutta High Court Order in MAT 268/2026.';
+    declText = `${formalDeclaration} I further request the College Accounts Department to verify the above semester-wise academic fee details against my enclosed/official fee receipts and process the applicable adjustment/refund pursuant to Hon'ble Supreme Court Judgment 2026 INSC 1120 and Hon'ble Calcutta High Court Order in MAT 268/2026.`;
   } else if (remainingPayable > 0) {
     const semLabel = summary.adjustedSem ? `${summary.adjustedSem}th Semester` : 'next unpaid semester';
-    declText = `Application / Request: I hereby request the College Accounts Department to verify the above semester-wise academic fee details against my enclosed/official fee receipts, adjust the excess amount of ${rs(summary.grossRefundable)} towards my ${semLabel} fee, and update the college fee portal to reflect the remaining payable balance of ${rs(remainingPayable)} so that I may complete the payment, pursuant to Hon'ble Supreme Court Judgment 2026 INSC 1120 and Hon'ble Calcutta High Court Order in MAT 268/2026.`;
+    declText = `${formalDeclaration} I further request the College Accounts Department to verify the above semester-wise academic fee details against my enclosed/official fee receipts, adjust the excess amount of ${rs(summary.grossRefundable)} towards my ${semLabel} fee, and update the college fee portal to reflect the remaining payable balance of ${rs(remainingPayable)} so that I may complete the payment, pursuant to Hon'ble Supreme Court Judgment 2026 INSC 1120 and Hon'ble Calcutta High Court Order in MAT 268/2026.`;
   } else if (summary.adjustedSem) {
-    declText = `Application / Request: I hereby request the College Accounts Department to verify the above semester-wise academic fee details against my enclosed/official fee receipts, adjust the excess amount of ${rs(summary.grossRefundable)} against my ${summary.adjustedSem}th Semester fee, and update my ${summary.adjustedSem}th Semester fee status on the college portal as Fully Settled (Nil Balance), pursuant to Hon'ble Supreme Court Judgment 2026 INSC 1120 and Hon'ble Calcutta High Court Order in MAT 268/2026.`;
+    declText = `${formalDeclaration} I further request the College Accounts Department to verify the above semester-wise academic fee details against my enclosed/official fee receipts, adjust the excess amount of ${rs(summary.grossRefundable)} against my ${summary.adjustedSem}th Semester fee, and update my ${summary.adjustedSem}th Semester fee status on the college portal as Fully Settled (Nil Balance), pursuant to Hon'ble Supreme Court Judgment 2026 INSC 1120 and Hon'ble Calcutta High Court Order in MAT 268/2026.`;
   } else {
-    declText =
-      'Application / Request: I hereby request the College Accounts Department to verify the above semester-wise academic fee details against my enclosed/official fee receipts and update my fee ledger on the college portal as Fully Settled (No Pending Dues / Nil Refund), pursuant to Hon\'ble Supreme Court Judgment 2026 INSC 1120 and Hon\'ble Calcutta High Court Order in MAT 268/2026.';
+    declText = `${formalDeclaration} I further request the College Accounts Department to verify the above semester-wise academic fee details against my enclosed/official fee receipts and update my fee ledger on the college portal as Fully Settled (No Pending Dues / Nil Refund), pursuant to Hon'ble Supreme Court Judgment 2026 INSC 1120 and Hon'ble Calcutta High Court Order in MAT 268/2026.`;
   }
-  const decl = doc.splitTextToSize(declText, contentW);
-  doc.text(decl, margin, y);
+  const declLines = doc.splitTextToSize(declText, contentW);
+  const declHeight = declLines.length * 3.6;
+  doc.text(declText, margin, y, { maxWidth: contentW, align: 'justify' });
 
-  // Signature Block: Student Signature on left, blank Date dash on right
-  const sigY = Math.max(y + 22, 252);
+  // Signature Block: tight, clean spacing right below declaration
+  const sigDividerY = y + declHeight + 4.5;
+  const sigY = sigDividerY + 5.5;
   doc.setDrawColor(80, 80, 80);
-  doc.line(margin, sigY - 8, pageW - margin, sigY - 8);
+  doc.line(margin, sigDividerY, pageW - margin, sigDividerY);
   doc.setFontSize(8.5);
   doc.setFont('helvetica', 'bold');
   doc.setTextColor(0, 0, 0);
   doc.text(`Submitted by: ${studentName}`, margin, sigY);
 
   doc.setFont('helvetica', 'normal');
-  doc.text('Signature: ________________________', margin, sigY + 11);
-  doc.text('Date: ________________________', pageW - margin, sigY + 11, {
+  doc.text('Signature: ________________________', margin, sigY + 8.5);
+  doc.text('Date: ________________________', pageW - margin, sigY + 8.5, {
     align: 'right',
   });
+  doc.text('Place: ____________________________', margin, sigY + 16.5);
 
   const fileRoll = uniRoll !== '-' ? uniRoll : colRoll !== '-' ? colRoll : 'Statement';
   return { doc, filename: `Fee-Refund-Statement-${fileRoll}.pdf` };

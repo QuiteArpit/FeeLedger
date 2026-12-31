@@ -18,6 +18,35 @@ export { evaluatePetitionerEligibility } from '../constants/eligibility.js';
  */
 
 let cachedUserCollections = null;
+let cachedParentGroups = null;
+
+export async function getParentGroupsMap() {
+  if (cachedParentGroups) return cachedParentGroups;
+  try {
+    const snap = await getDoc(doc(db, 'settings', 'parentGroups'));
+    const groups = snap.exists() && Array.isArray(snap.data().groups) ? snap.data().groups : [];
+    const subToParent = new Map();
+    for (const g of groups) {
+      const parentName = String(g?.name || '').trim();
+      if (!parentName || !Array.isArray(g.subGroups)) continue;
+      for (const sub of g.subGroups) {
+        const cleanSub = String(sub || '').trim();
+        if (cleanSub) subToParent.set(cleanSub, parentName);
+      }
+    }
+    cachedParentGroups = subToParent;
+    return subToParent;
+  } catch {
+    return new Map();
+  }
+}
+
+export async function resolveCollegeNameForSubGroup(subGroup) {
+  const clean = String(subGroup || '').trim();
+  if (!clean) return '';
+  const map = await getParentGroupsMap();
+  return map.get(clean) || '';
+}
 
 export async function getActiveUserCollections() {
   if (cachedUserCollections) return cachedUserCollections;
@@ -43,6 +72,27 @@ function extractEmail(rawData = {}) {
     rawData['Contact Email'] ||
     rawData.authEmail ||
     ''
+  ).trim();
+}
+
+function extractAddress(rawData = {}) {
+  return String(
+    rawData.address ||
+      rawData.Address ||
+      rawData.addressDetails?.full ||
+      rawData.addressDetails?.street ||
+      ''
+  ).trim();
+}
+
+function extractSubGroup(rawData = {}, collectionName = '') {
+  return String(
+    rawData.groupId ||
+      rawData.group ||
+      rawData.phase ||
+      rawData.petitionNumber ||
+      collectionName ||
+      ''
   ).trim();
 }
 
@@ -133,7 +183,18 @@ export async function loadPetitionerProfile(firebaseUser) {
     const snap = await getDoc(doc(db, colName, firebaseUser.uid)).catch(() => null);
     if (snap && snap.exists()) {
       const data = snap.data();
-      return { id: snap.id, collectionName: colName, ...data, email: extractEmail(data) || firebaseUser.email };
+      const subGroup = extractSubGroup(data, colName);
+      const collegeName =
+        (await resolveCollegeNameForSubGroup(subGroup)) ||
+        String(data.collegeName || data.college || '').trim();
+      return {
+        id: snap.id,
+        collectionName: colName,
+        ...data,
+        email: extractEmail(data) || firebaseUser.email,
+        address: extractAddress(data),
+        collegeName,
+      };
     }
   }
 
@@ -157,7 +218,18 @@ export async function loadPetitionerProfile(firebaseUser) {
   for (const hit of results) {
     if (hit) {
       const data = hit.docSnap.data();
-      return { id: hit.docSnap.id, collectionName: hit.collectionName, ...data, email: extractEmail(data) || email };
+      const subGroup = extractSubGroup(data, hit.collectionName);
+      const collegeName =
+        (await resolveCollegeNameForSubGroup(subGroup)) ||
+        String(data.collegeName || data.college || '').trim();
+      return {
+        id: hit.docSnap.id,
+        collectionName: hit.collectionName,
+        ...data,
+        email: extractEmail(data) || email,
+        address: extractAddress(data),
+        collegeName,
+      };
     }
   }
   return null;

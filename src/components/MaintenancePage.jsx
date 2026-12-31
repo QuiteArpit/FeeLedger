@@ -93,7 +93,7 @@ export function MaintenancePage() {
               <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
                 We are rolling out major improvements to the{' '}
                 <strong className="text-slate-900 dark:text-white">
-                  BCREC Excess Fee Refund &amp; Settlement Portal
+                  Excess Fee Refund &amp; Settlement Portal
                 </strong>{' '}
                 before the next release. Access is temporarily paused so no submissions are
                 affected mid-update.

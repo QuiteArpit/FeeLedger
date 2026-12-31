@@ -110,10 +110,62 @@ export default async function handler(req, res) {
       wasEdited = false,
       editReason = '',
       verifiedReceipts: rawReceipts = {},
+      mode = 'create',
     } = req.body || {};
 
+    const claimRef = db.collection('fee_refund_claims').doc(decoded.uid);
+    const existingSnap = typeof claimRef.get === 'function' ? await claimRef.get() : null;
+    const existingData = existingSnap?.exists ? existingSnap.data() || {} : null;
+
+    if (existingData && !existingData.unlockedForEdit && mode !== 'update_sem_7_8') {
+      return res.status(409).json({
+        error: 'Your claim has already been submitted and locked. Contact the Core 0 team if you need a reset.',
+      });
+    }
+
+    const isSem78Update = Boolean(existingData && !existingData.unlockedForEdit && mode === 'update_sem_7_8');
     const isTfw = isTfwPetitioner(userRecord);
-    const verifiedReceipts = sanitizeVerifiedReceipts(rawReceipts);
+    const incomingReceipts = sanitizeVerifiedReceipts(rawReceipts);
+    const verifiedReceipts = isSem78Update
+      ? {
+          ...(existingData.verifiedReceipts || {}),
+          ...(incomingReceipts['7'] ? { 7: incomingReceipts['7'] } : {}),
+          ...(incomingReceipts['8'] ? { 8: incomingReceipts['8'] } : {}),
+        }
+      : incomingReceipts;
+
+    const effectiveSemesterInputs = isSem78Update
+      ? [2, 3, 4, 5, 6, 7, 8].map((sem) => {
+          if (sem <= 6) {
+            const prevRow = (existingData.breakdown || []).find((b) => Number(b.sem) === sem);
+            return prevRow
+              ? {
+                  sem,
+                  status: prevRow.status,
+                  actualPaid: prevRow.actualPaid,
+                  finePaid: prevRow.finePaid || 0,
+                  arrearPaid: prevRow.arrearPaid || 0,
+                }
+              : { sem, status: 'NOT_PAID', actualPaid: 0, finePaid: 0, arrearPaid: 0 };
+          }
+          const incomingRow = Array.isArray(semesterInputs)
+            ? semesterInputs.find((r) => Number(r?.sem) === sem)
+            : null;
+          const prevRow = (existingData.breakdown || []).find((b) => Number(b.sem) === sem);
+          return (
+            incomingRow ||
+            (prevRow
+              ? {
+                  sem,
+                  status: prevRow.status,
+                  actualPaid: prevRow.actualPaid,
+                  finePaid: prevRow.finePaid || 0,
+                  arrearPaid: prevRow.arrearPaid || 0,
+                }
+              : { sem, status: 'NOT_PAID', actualPaid: 0, finePaid: 0, arrearPaid: 0 })
+          );
+        })
+      : semesterInputs;
     const branchGroup = mapDeptToStreamGroup(rawDept);
     const customFeeEntry =
       typeof findCustomFeeEntry === 'function'
@@ -123,12 +175,17 @@ export default async function handler(req, res) {
       ? computeCustomSemesterFees(branchGroup, customFeeEntry, isTfw)
       : null;
     const customFeeNote = customFeeEntry?.note || '';
-    const summary = calculateRefundSummary(branchGroup, semesterInputs, {
+    const summary = calculateRefundSummary(branchGroup, effectiveSemesterInputs, {
       isTfw,
       customFees,
       customFeeNote,
     });
-    const bankDetails = summary.netCashRefundDue > 0 ? validateBankDetails(rawBank) : null;
+    const bankDetails =
+      summary.netCashRefundDue > 0
+        ? isSem78Update && existingData?.bankDetails
+          ? existingData.bankDetails
+          : validateBankDetails(rawBank)
+        : null;
     const editDiff = computeEditDiff(summary.breakdown, verifiedReceipts);
     const exceedsUnverifiedRevised = summary.breakdown.some(
       (r) => !verifiedReceipts?.[r.sem] && r.actualPaid > r.revisedFee
@@ -151,7 +208,11 @@ export default async function handler(req, res) {
       Boolean(wasEdited) ||
       (receiptBypassOverride && missingRequiredReceipts);
 
-    if (actuallyEdited && !String(editReason || '').trim()) {
+    const effectiveEditReason = String(
+      editReason || (isSem78Update ? existingData?.editReason : '') || ''
+    ).trim();
+
+    if (actuallyEdited && !effectiveEditReason) {
       return res.status(400).json({ error: 'Please provide a reason for editing the parsed amounts.' });
     }
 
@@ -179,26 +240,30 @@ export default async function handler(req, res) {
       ...summary,
       bankDetails,
       wasEdited: actuallyEdited,
-      editReason: actuallyEdited ? String(editReason).trim() : '',
+      editReason: actuallyEdited ? effectiveEditReason : '',
       editDiff: editDiff.list,
       verifiedReceipts,
       whitelistedOverride,
       receiptBypassOverride,
-      submittedAt: new Date().toISOString(),
+      unlockedForEdit: false,
+      submittedAt: existingData?.submittedAt || new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     };
 
-    // Atomic create prevents double-submit races; writes ONLY to fee_refund_claims
-    const claimRef = db.collection('fee_refund_claims').doc(decoded.uid);
-    try {
-      await claimRef.create(claimDoc);
-    } catch (createErr) {
-      if (createErr?.code === 6 || /ALREADY_EXISTS/i.test(createErr?.message || '')) {
-        return res.status(409).json({
-          error: 'Your claim has already been submitted and locked. Contact the Core 0 team if you need a reset.',
-        });
+    if (existingData && typeof claimRef.set === 'function') {
+      await claimRef.set(claimDoc);
+    } else {
+      // Atomic create prevents double-submit races; writes ONLY to fee_refund_claims
+      try {
+        await claimRef.create(claimDoc);
+      } catch (createErr) {
+        if (createErr?.code === 6 || /ALREADY_EXISTS/i.test(createErr?.message || '')) {
+          return res.status(409).json({
+            error: 'Your claim has already been submitted and locked. Contact the Core 0 team if you need a reset.',
+          });
+        }
+        throw createErr;
       }
-      throw createErr;
     }
 
     return res.status(200).json({ ok: true, claim: claimDoc });

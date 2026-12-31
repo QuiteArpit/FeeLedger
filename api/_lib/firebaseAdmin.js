@@ -83,6 +83,25 @@ export async function verifyBearerToken(req) {
   return auth.verifyIdToken(token);
 }
 
+export async function getParentGroupsMap(db) {
+  const subToParent = new Map();
+  try {
+    const snap = await db.collection('settings').doc('parentGroups').get();
+    const groups = snap.exists && Array.isArray(snap.data().groups) ? snap.data().groups : [];
+    for (const g of groups) {
+      const parentName = String(g?.name || '').trim();
+      if (!parentName || !Array.isArray(g.subGroups)) continue;
+      for (const sub of g.subGroups) {
+        const cleanSub = String(sub || '').trim();
+        if (cleanSub) subToParent.set(cleanSub, parentName);
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return subToParent;
+}
+
 export async function getActiveUserCollections(db) {
   const cols = ['users'];
   try {
@@ -142,14 +161,14 @@ export async function loadPetitionerByUid(db, uid, email) {
     if (email) {
       const trimmedEmail = String(email).trim();
       const lowerEmail = trimmedEmail.toLowerCase();
-      const byEmail = await db.collection(col).where('email', '==', trimmedEmail).limit(1).get().catch(() => null);
-      if (byEmail && !byEmail.empty) {
-        return { id: byEmail.docs[0].id, collectionName: col, ...byEmail.docs[0].data() };
-      }
-      if (lowerEmail !== trimmedEmail) {
-        const byLower = await db.collection(col).where('email', '==', lowerEmail).limit(1).get().catch(() => null);
-        if (byLower && !byLower.empty) {
-          return { id: byLower.docs[0].id, collectionName: col, ...byLower.docs[0].data() };
+      const emailCandidates = lowerEmail !== trimmedEmail ? [trimmedEmail, lowerEmail] : [trimmedEmail];
+      const emailFields = ['email', 'Email', 'Contact Email', 'authEmail'];
+      for (const field of emailFields) {
+        for (const val of emailCandidates) {
+          const hit = await db.collection(col).where(field, '==', val).limit(1).get().catch(() => null);
+          if (hit && !hit.empty) {
+            return { id: hit.docs[0].id, collectionName: col, ...hit.docs[0].data() };
+          }
         }
       }
     }
@@ -186,8 +205,15 @@ export function normalizePetitionerRecord(data = {}) {
     isTfw: isTfwPetitioner(data),
     department,
     petitionGroup: String(
-      data.group || data.phase || data.petitionNumber || data.collectionName || ''
+      data.groupId || data.group || data.phase || data.petitionNumber || data.collectionName || ''
     ),
+    address: String(
+      data.address || data.Address || data.addressDetails?.full || data.addressDetails?.street || ''
+    ).trim(),
+    dob: String(data.dob || data['Date of Birth'] || data.dateOfBirth || '').trim(),
+    dateOfAdmission: String(
+      data.dateOfAdmission || data.admissionDate || data['Date of Admission'] || ''
+    ).trim(),
     caseSerialNumber: data.caseSerialNumber || data.serialNumber || '',
   };
 }

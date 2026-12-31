@@ -22,6 +22,7 @@ vi.mock('../_lib/firebaseAdmin.js', () => ({
   findReceiptBypassEntry: (...args) => mockFindReceiptBypassEntry(...args),
   findCustomFeeEntry: (...args) => mockFindCustomFeeEntry(...args),
   getActiveUserCollections: (...args) => mockGetActiveUserCollections(...args),
+  getParentGroupsMap: () => Promise.resolve(new Map()),
   loadAllPetitioners: (...args) => mockLoadAllPetitioners(...args),
   normalizePetitionerRecord: (data = {}) => ({
     id: data.id,
@@ -677,5 +678,142 @@ describe('Admin custom-fees, receipt-bypass, whitelist-status, and claim enrichm
     expect(res.body.claim.netCashRefundDue).toBe(0);
     expect(res.body.claim.remainingSeventhSemPayable).toBe(49750);
     expect(res.body.claim.bankDetails).toBeNull();
+  });
+});
+
+describe('Unlock for edit, auto re-lock, and Sem 7/8 updates', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockVerifyBearerToken.mockResolvedValue({ uid: 'u1', email: 'u1@example.com' });
+    mockLoadPetitionerByUid.mockResolvedValue({
+      name: 'Test Student',
+      department: 'CSE',
+      collections: {},
+    });
+    mockFindWhitelistEntry.mockResolvedValue(null);
+    mockFindReceiptBypassEntry.mockResolvedValue(null);
+    mockFindCustomFeeEntry.mockResolvedValue(null);
+  });
+
+  it('allows full edit when unlockedForEdit=true and automatically re-locks on resubmit', async () => {
+    const mockSet = vi.fn().mockResolvedValue({});
+    const mockGet = vi.fn().mockResolvedValue({
+      exists: true,
+      data: () => ({
+        uid: 'u1',
+        unlockedForEdit: true,
+        submittedAt: '2026-12-01T00:00:00.000Z',
+        verifiedReceipts: VALID_RECEIPTS,
+        breakdown: VALID_SEMESTER_INPUTS,
+        bankDetails: VALID_BANK,
+      }),
+    });
+    mockGetAdminServices.mockReturnValue({
+      db: {
+        collection: () => ({
+          doc: () => ({ get: mockGet, set: mockSet, create: mockCreate }),
+        }),
+      },
+    });
+
+    const res = createRes();
+    await submitHandler(
+      {
+        method: 'POST',
+        body: {
+          bankDetails: VALID_BANK,
+          verifiedReceipts: VALID_RECEIPTS,
+          semesterInputs: VALID_SEMESTER_INPUTS,
+        },
+      },
+      res
+    );
+
+    expect(res.statusCode).toBe(200);
+    expect(mockSet).toHaveBeenCalledTimes(1);
+    expect(res.body.claim.unlockedForEdit).toBe(false);
+    expect(res.body.claim.submittedAt).toBe('2026-12-01T00:00:00.000Z');
+  });
+
+  it('allows Sem 7/8 receipt update on a locked claim while preserving Sem 2–6', async () => {
+    const mockSet = vi.fn().mockResolvedValue({});
+    const mockGet = vi.fn().mockResolvedValue({
+      exists: true,
+      data: () => ({
+        uid: 'u1',
+        unlockedForEdit: false,
+        submittedAt: '2026-12-01T00:00:00.000Z',
+        verifiedReceipts: VALID_RECEIPTS,
+        breakdown: VALID_SEMESTER_INPUTS,
+        bankDetails: VALID_BANK,
+      }),
+    });
+    mockGetAdminServices.mockReturnValue({
+      db: {
+        collection: () => ({
+          doc: () => ({ get: mockGet, set: mockSet, create: mockCreate }),
+        }),
+      },
+    });
+
+    const res = createRes();
+    await submitHandler(
+      {
+        method: 'POST',
+        body: {
+          mode: 'update_sem_7_8',
+          verifiedReceipts: {
+            ...VALID_RECEIPTS,
+            7: { receiptNo: 'R-7', status: 'PAID_ORIGINAL', academicPaid: 49750, finePaid: 0, arrearPaid: 0 },
+          },
+          semesterInputs: [
+            { sem: 2, status: 'PAID_ORIGINAL', actualPaid: 0, finePaid: 0 }, // tampered sem 2 should be ignored
+            { sem: 7, status: 'PAID_ORIGINAL', actualPaid: 49750, finePaid: 0, arrearPaid: 0 },
+            { sem: 8, status: 'NOT_PAID', actualPaid: 0, finePaid: 0, arrearPaid: 0 },
+          ],
+        },
+      },
+      res
+    );
+
+    expect(res.statusCode).toBe(200);
+    expect(res.body.claim.unlockedForEdit).toBe(false);
+    const sem2 = res.body.claim.breakdown.find((b) => b.sem === 2);
+    const sem7 = res.body.claim.breakdown.find((b) => b.sem === 7);
+    expect(sem2.actualPaid).toBe(72025);
+    expect(sem7.actualPaid).toBe(49750);
+  });
+
+  it('PATCH /api/admin/claims unlocks a single user and unlocks all users', async () => {
+    mockIsAdminUser.mockReturnValue(true);
+    const mockUpdate = vi.fn().mockResolvedValue({});
+    const mockBatchUpdate = vi.fn();
+    const mockBatchCommit = vi.fn().mockResolvedValue({});
+    mockGetAdminServices.mockReturnValue({
+      db: {
+        batch: () => ({ update: mockBatchUpdate, commit: mockBatchCommit }),
+        collection: () => ({
+          get: async () => ({ docs: [{ ref: 'ref1' }, { ref: 'ref2' }] }),
+          doc: () => ({
+            get: async () => ({ exists: true }),
+            update: mockUpdate,
+          }),
+        }),
+      },
+    });
+
+    const resSingle = createRes();
+    await adminHandler({ method: 'PATCH', body: { action: 'unlock', uid: 'u1' } }, resSingle);
+    expect(resSingle.statusCode).toBe(200);
+    expect(resSingle.body.unlockedForEdit).toBe(true);
+    expect(mockUpdate).toHaveBeenCalledTimes(1);
+
+    const resAll = createRes();
+    await adminHandler({ method: 'PATCH', body: { action: 'unlock_all' } }, resAll);
+    expect(resAll.statusCode).toBe(200);
+    expect(resAll.body.count).toBe(2);
+    expect(resAll.body.unlockedForEdit).toBe(true);
+    expect(mockBatchUpdate).toHaveBeenCalledTimes(2);
+    expect(mockBatchCommit).toHaveBeenCalledTimes(1);
   });
 });
