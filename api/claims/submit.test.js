@@ -66,7 +66,7 @@ function createRes() {
 }
 
 const VALID_BANK = {
-  accountName: 'Arpit Mishra',
+  accountName: 'Student One',
   accountNumber: '123456789012',
   confirmAccountNumber: '123456789012',
   bankName: 'State Bank of India',
@@ -215,7 +215,7 @@ describe('POST /api/claims/submit', () => {
 
   it('computes and stores TFW refund summary from Firestore "TFW Status": "Yes"', async () => {
     mockLoadPetitionerByUid.mockResolvedValue({
-      name: 'Sudip Show',
+      name: 'Student Four',
       department: 'ECE',
       phone: '9876543210',
       group: 'Phase 1',

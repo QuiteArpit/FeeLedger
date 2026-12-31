@@ -6,7 +6,7 @@ const SEM2_HOSTEL_TEXT = `
 MONEY RECEIPT
 DR.B.C.ROY ENGINEERING COLLEGE, DURGAPUR
 Receipt No JRN-29022024-25 Date 29/02/2024
-Student Name ARPIT MISHRA Roll Number 2303114
+Student Name STUDENT ONE Roll Number 2300001
 Semester 2nd Semester
 Boarding Category DAY SCHOLAR
 University Roll
@@ -25,7 +25,7 @@ const SEM4_FINE_ORIGINAL_TEXT = `
 MONEY RECEIPT
 DR.B.C.ROY ENGINEERING COLLEGE, DURGAPUR
 Receipt No JRN-10022025-11 Date 10/02/2025
-Student Name ARPIT MISHRA Roll Number 2303114
+Student Name STUDENT ONE Roll Number 2300001
 Semester 4th Semester
 PARTICULARS AMOUNT SEMESTER
 EXAMINATION FEES OF MAKAUT 1,200.00 01/01/2025 - 30/06/2025
@@ -39,7 +39,7 @@ Total 52,550.00
 const SEM8_OUT_OF_SCOPE = `
 MONEY RECEIPT
 DR.B.C.ROY ENGINEERING COLLEGE, DURGAPUR
-Roll Number 2303114
+Roll Number 2300001
 Semester 8th Semester
 PARTICULARS AMOUNT SEMESTER
 TUITION FEES 45,100.00 01/01/2027 - 30/06/2027
@@ -50,7 +50,7 @@ describe('parseBcrecReceipt', () => {
   it('excludes hostel mess & seat rent and detects PAID_REVISED on Sem 2', () => {
     const parsed = parseBcrecReceipt(SEM2_HOSTEL_TEXT, 'GROUP_A');
     expect(parsed.sem).toBe(2);
-    expect(parsed.collegeRoll).toBe('2303114');
+    expect(parsed.collegeRoll).toBe('2300001');
     expect(parsed.hostelExcluded).toBe(33000);
     expect(parsed.academicPaid).toBe(72025);
     expect(parsed.finePaid).toBe(0);
@@ -79,7 +79,7 @@ describe('parseBcrecReceipt', () => {
 MONEY RECEIPT
 DR.B.C.ROY ENGINEERING COLLEGE, DURGAPUR
 Receipt No JRN-17072026-47 Date 17/07/2026
-Student Name ADITYA RAJ Roll Number 2307072
+Student Name STUDENT TWO Roll Number 2300002
 Semester 7 to 8
 Boarding Category HOSTELIER
 Stream Electrical Engineering
@@ -110,7 +110,7 @@ Total 211,900.00
 MONEY RECEIPT
 DR.B.C.ROY ENGINEERING COLLEGE, DURGAPUR
 Receipt No JRN-09022026-69 Date 09/02/2026
-Student Name SAGNIK BERA Roll Number 2303083
+Student Name STUDENT THREE Roll Number 2300003
 Semester 6th Semester
 PARTICULARS AMOUNT SEMESTER
 ARREAR DEVELOPMENT FEES 27,225.00 01/01/2026 - 30/06/2026
@@ -135,9 +135,9 @@ Total 144,350.00
 MONEY RECEIPT
 DR.B.C.ROY ENGINEERING COLLEGE, DURGAPUR
 Receipt No JRN-31012024-11 Date 31/01/2024
-Student Name SUDIP SHOW Roll Number 2305121
+Student Name STUDENT FOUR Roll Number 2300004
 Semester 2nd Semester
-University Roll 7001104968
+University Roll 7000000004
 PARTICULARS AMOUNT SEMESTER
 DEVELOPMENT 9,075.00 01/01/2024 - 30/06/2024
 EXAMINATION FEES OF MAKAUT 1,200.00 01/01/2024 - 30/06/2024
@@ -149,7 +149,7 @@ Total 11,525.00
 MONEY RECEIPT
 DR.B.C.ROY ENGINEERING COLLEGE, DURGAPUR
 Receipt No JRN-20112025-43 Date 20/11/2025
-Student Name SUDIP SHOW Roll Number 2305121
+Student Name STUDENT FOUR Roll Number 2300004
 Semester 5th Semester
 PARTICULARS AMOUNT SEMESTER
 EXAMINATION FEES OF MAKAUT 1,200.00 01/07/2025 - 31/12/2025
@@ -178,7 +178,7 @@ Total 6,450.00
 MONEY RECEIPT
 DR.B.C.ROY ENGINEERING COLLEGE, DURGAPUR
 Receipt No JRN-18082026-8 Date 18/08/2026
-Student Name APOORV RAJ Roll Number 2301011
+Student Name STUDENT FIVE Roll Number 2300005
 Semester 7th Semester
 PARTICULARS AMOUNT SEMESTER
 DEVELOPMENT 8,250.00 01/07/2026 - 31/12/2026
@@ -193,7 +193,7 @@ Total 126,200.00
 MONEY RECEIPT
 DR.B.C.ROY ENGINEERING COLLEGE, DURGAPUR
 Receipt No JRN-21092026-2 Date 21/09/2026
-Student Name APOORV RAJ Roll Number 2301011
+Student Name STUDENT FIVE Roll Number 2300005
 Semester 7th Semester
 PARTICULARS AMOUNT SEMESTER
 DEVELOPMENT 825.00 01/07/2026 - 31/12/2026
@@ -216,8 +216,8 @@ Total 9,325.00
 ADJUSTMENT DOCUMENT
 DR.B.C.ROY ENGINEERING COLLEGE, DURGAPUR
 Receipt No JRN-21052025-12 Date 21/05/2025
-Student Name SUSHMIT GHOSH Roll Number 2313073
-Fathers Name SANTANU GHOSH Semester 4
+Student Name STUDENT SIX Roll Number 2300006
+Fathers Name PARENT SIX Semester 4
 Stream Computer Science and Design
 PARTICULARS SEM AMOUNT
 TUITION FEES 4 41000.00
@@ -229,7 +229,7 @@ Total 48,450.00
 `;
     const parsed = parseBcrecReceipt(ADJUSTMENT_DOC, 'GROUP_B');
     expect(parsed.sem).toBe(4);
-    expect(parsed.collegeRoll).toBe('2313073');
+    expect(parsed.collegeRoll).toBe('2300006');
     expect(parsed.academicPaid).toBe(43450);
     expect(parsed.finePaid).toBe(5000);
     expect(parsed.status).toBe(PAYMENT_STATUS.PAID_ORIGINAL);
@@ -241,7 +241,7 @@ Total 48,450.00
 MONEY RECEIPT
 DR.B.C.ROY ENGINEERING COLLEGE, DURGAPUR
 Receipt No JRN-12062026-57 Date 12/06/2026
-Student Name RAKESH MUKHERJEE Roll Number 2303024
+Student Name STUDENT SEVEN Roll Number 2300007
 Semester 6th Semester
 PARTICULARS AMOUNT SEMESTER
 DEVELOPMENT 9,075.00 01/01/2026 - 30/06/2026
@@ -250,7 +250,7 @@ Total 23,375.00
 MONEY RECEIPT
 DR.B.C.ROY ENGINEERING COLLEGE, DURGAPUR
 Receipt No JRN-17042026-5 Date 17/04/2026
-Student Name RAKESH MUKHERJEE Roll Number 2303024
+Student Name STUDENT SEVEN Roll Number 2300007
 Semester 6th Semester
 PARTICULARS AMOUNT SEMESTER
 EXAMINATION FEES OF MAKAUT 1,200.00 01/01/2026 - 30/06/2026

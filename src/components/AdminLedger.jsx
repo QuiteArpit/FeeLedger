@@ -2323,7 +2323,7 @@ export function AdminLedger({ isFounder = false, onClaimsMutated }) {
                   type="text"
                   value={bfStudentName}
                   onChange={(e) => setBfStudentName(e.target.value)}
-                  placeholder="e.g. ARPIT MISHRA"
+                  placeholder="e.g. STUDENT ONE"
                   className="w-full px-3 py-1.5 rounded-lg bg-white dark:bg-[#07080d] border border-slate-300 dark:border-slate-700 font-semibold uppercase"
                 />
               </div>
@@ -2358,7 +2358,7 @@ export function AdminLedger({ isFounder = false, onClaimsMutated }) {
                     setBfCollegeRoll(v);
                     setBfRefNo(`BCR/BNK/2026-2027/${v || '0000000'}`);
                   }}
-                  placeholder="e.g. 2303114"
+                  placeholder="e.g. 2300001"
                   className="w-full px-3 py-1.5 rounded-lg bg-white dark:bg-[#07080d] border border-slate-300 dark:border-slate-700 font-semibold tabular-nums"
                 />
               </div>
@@ -2403,7 +2403,7 @@ export function AdminLedger({ isFounder = false, onClaimsMutated }) {
                   type="text"
                   value={bfRefNo}
                   onChange={(e) => setBfRefNo(e.target.value)}
-                  placeholder="BCR/BNK/2026-2027/2303114"
+                  placeholder="BCR/BNK/2026-2027/2300001"
                   className="w-full px-3 py-1.5 rounded-lg bg-white dark:bg-[#07080d] border border-slate-300 dark:border-slate-700 font-semibold tabular-nums"
                 />
               </div>

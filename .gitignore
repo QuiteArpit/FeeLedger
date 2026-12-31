@@ -8,7 +8,7 @@ dist
 .DS_Store
 *firebase-adminsdk*.json
 serviceAccount*.json
-ReceiptSamples
+ReceiptSamples/
 Legal-Management-Website-Vakalatnama-
 *.agents
 skills-lock.json
