@@ -22,6 +22,7 @@ import {
   Trash2,
   Unlock,
   UserPlus,
+  Wrench,
   X,
 } from 'lucide-react';
 import { auth } from '../firebase.js';
@@ -116,8 +117,14 @@ async function apiFetch(url, options = {}) {
   return data;
 }
 
-export function AdminLedger({ isFounder = false, onClaimsMutated }) {
+export function AdminLedger({
+  isFounder = false,
+  maintenanceEnabled = false,
+  onMaintenanceChange,
+  onClaimsMutated,
+}) {
   const [claims, setClaims] = useState([]);
+  const [togglingMaintenance, setTogglingMaintenance] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [queryText, setQueryText] = useState('');
@@ -781,6 +788,27 @@ export function AdminLedger({ isFounder = false, onClaimsMutated }) {
     )}/${d.getFullYear()}`;
   };
 
+  const toggleMaintenanceMode = async () => {
+    if (togglingMaintenance) return;
+    setTogglingMaintenance(true);
+    setError('');
+    try {
+      const data = await apiFetch('/api/maintenance', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          enabled: !maintenanceEnabled,
+          message: 'Under Development or repairing',
+        }),
+      });
+      onMaintenanceChange?.(Boolean(data.enabled), data.message);
+    } catch (err) {
+      setError(err?.message || 'Failed to update maintenance mode.');
+    } finally {
+      setTogglingMaintenance(false);
+    }
+  };
+
   const openBonafideModal = async () => {
     setShowBonafideModal(true);
     setBfError('');
@@ -1254,21 +1282,75 @@ export function AdminLedger({ isFounder = false, onClaimsMutated }) {
             )}
           </div>
 
-          <button
-            type="button"
-            onClick={unlockAllClaims}
-            disabled={loading || unlockingAll || claims.length === 0}
-            className="btn-press px-3 py-1.5 rounded-xl border border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300 hover:bg-amber-500/20 text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed"
-          >
-            {unlockingAll ? (
-              <Loader2 className="w-3.5 h-3.5 animate-spin" />
-            ) : (
-              <Unlock className="w-3.5 h-3.5" />
-            )}
-            Unlock All for Edit
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              role="switch"
+              aria-checked={maintenanceEnabled}
+              onClick={toggleMaintenanceMode}
+              disabled={togglingMaintenance}
+              title="Toggle Maintenance Window (shows 'Under Development or repairing' to all visitors)"
+              className={`btn-press px-3 py-1.5 rounded-xl border text-xs font-semibold inline-flex items-center gap-2 disabled:opacity-60 ${
+                maintenanceEnabled
+                  ? 'border-red-500/50 bg-red-500/15 text-red-700 dark:text-red-300'
+                  : 'border-slate-300 dark:border-slate-700 bg-slate-100/80 dark:bg-slate-900 text-slate-700 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800'
+              }`}
+            >
+              {togglingMaintenance ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Wrench className="w-3.5 h-3.5" />
+              )}
+              <span>Maintenance</span>
+              <span
+                className={`relative inline-flex h-4 w-7 items-center rounded-full transition-colors ${
+                  maintenanceEnabled ? 'bg-red-500' : 'bg-slate-400 dark:bg-slate-600'
+                }`}
+              >
+                <span
+                  className={`inline-block h-3 w-3 transform rounded-full bg-white transition-transform ${
+                    maintenanceEnabled ? 'translate-x-3.5' : 'translate-x-0.5'
+                  }`}
+                />
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={unlockAllClaims}
+              disabled={loading || unlockingAll || claims.length === 0}
+              className="btn-press px-3 py-1.5 rounded-xl border border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300 hover:bg-amber-500/20 text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              {unlockingAll ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Unlock className="w-3.5 h-3.5" />
+              )}
+              Unlock All for Edit
+            </button>
+          </div>
         </div>
       </div>
+
+      {maintenanceEnabled && (
+        <div className="p-3 rounded-xl bg-red-500/10 border border-red-500/35 text-red-700 dark:text-red-300 text-xs flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 font-medium">
+            <Wrench className="w-4 h-4 shrink-0" />
+            <span>
+              <strong>Maintenance Window is ON</strong> — Website is currently stopped for all visitors, showing{' '}
+              <em>&ldquo;Under Development or repairing&rdquo;</em>.
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={toggleMaintenanceMode}
+            disabled={togglingMaintenance}
+            className="btn-press px-2.5 py-1 rounded-lg bg-red-600 hover:bg-red-700 text-white font-semibold disabled:opacity-60"
+          >
+            Turn OFF
+          </button>
+        </div>
+      )}
 
       {error && (
         <div className="p-3 rounded-xl bg-red-500/10 border border-red-500/30 text-red-500 text-sm">

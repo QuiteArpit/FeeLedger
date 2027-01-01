@@ -11,6 +11,7 @@ function localApiPlugin() {
       server.middlewares.use(async (req, res, next) => {
         const urlPath = (req.url || '').split('?')[0];
         const routeMap = {
+          '/api/maintenance': './api/maintenance.js',
           '/api/claims/submit': './api/claims/submit.js',
           '/api/claims/whitelist-status': './api/claims/whitelist-status.js',
           '/api/admin/claims': './api/admin/claims.js',

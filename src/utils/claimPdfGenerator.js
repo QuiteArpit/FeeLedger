@@ -1,6 +1,7 @@
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { STREAM_GROUPS, formatDepartmentAbbrev } from '../constants/feeTables.js';
+import { formatDateDdMmYyyy } from './dateFormat.js';
 
 const rs = (n) => `Rs. ${Number(n || 0).toLocaleString('en-IN')}`;
 
@@ -41,17 +42,19 @@ export function buildOfficialClaimPdfDoc({ petitioner, summary, existingClaim, b
     existingClaim?.address ||
     '-';
   const dob =
-    petitioner.dob ||
-    petitioner['Date of Birth'] ||
-    petitioner.dateOfBirth ||
-    existingClaim?.dob ||
-    '-';
+    formatDateDdMmYyyy(
+      petitioner.dob ||
+        petitioner['Date of Birth'] ||
+        petitioner.dateOfBirth ||
+        existingClaim?.dob
+    ) || '-';
   const dateOfAdmission =
-    petitioner.dateOfAdmission ||
-    petitioner.admissionDate ||
-    petitioner['Date of Admission'] ||
-    existingClaim?.dateOfAdmission ||
-    '-';
+    formatDateDdMmYyyy(
+      petitioner.dateOfAdmission ||
+        petitioner.admissionDate ||
+        petitioner['Date of Admission'] ||
+        existingClaim?.dateOfAdmission
+    ) || '-';
 
   const hasCashRefund = Number(summary.netCashRefundDue || 0) > 0;
   const remainingPayable = Number(summary.remainingSeventhSemPayable || 0);
@@ -116,29 +119,30 @@ export function buildOfficialClaimPdfDoc({ petitioner, summary, existingClaim, b
     ],
   ];
 
+  const leftColValX = margin + 27;
+  const leftColMaxW = col2X - leftColValX - 3;
+  const rightColValX = col2X + 31;
+  const rightColMaxW = pageW - margin - rightColValX;
+
   doc.setFontSize(9.5);
   for (const [l1, v1, l2, v2] of rows) {
     doc.setFont('helvetica', 'normal');
     doc.setTextColor(60, 60, 60);
     doc.text(l1, margin, y);
-    doc.setFont('helvetica', 'bold');
-    doc.setTextColor(0, 0, 0);
-    doc.text(String(v1).slice(0, 40), margin + 27, y);
-
-    doc.setFont('helvetica', 'normal');
-    doc.setTextColor(60, 60, 60);
     doc.text(l2, col2X, y);
+
     doc.setFont('helvetica', 'bold');
     doc.setTextColor(0, 0, 0);
-    doc.text(String(v2).slice(0, 40), col2X + 31, y);
-    y += 5.4;
+    const leftLines = doc.splitTextToSize(String(v1 ?? '-'), leftColMaxW);
+    const rightLines = doc.splitTextToSize(String(v2 ?? '-'), rightColMaxW);
+    doc.text(leftLines, leftColValX, y);
+    doc.text(rightLines, rightColValX, y);
+
+    const maxLines = Math.max(leftLines.length, rightLines.length);
+    y += maxLines === 1 ? 5.4 : maxLines * 4.2 + 1.5;
   }
 
   // College Name (left) & Address (right, text-wrapped) on the same row
-  const leftColValX = margin + 27;
-  const leftColMaxW = col2X - leftColValX - 3;
-  const rightColValX = col2X + 31;
-  const rightColMaxW = pageW - margin - rightColValX;
 
   doc.setFont('helvetica', 'normal');
   doc.setTextColor(60, 60, 60);

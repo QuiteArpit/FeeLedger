@@ -28,30 +28,52 @@ const UPGRADE_ITEMS = [
   },
 ];
 
-export function MaintenancePage() {
+export function MaintenancePage({
+  message = 'Under Development or repairing',
+  isAdmin = false,
+  onOpenAdmin,
+  onStatusRefresh,
+  onAdminAccess,
+} = {}) {
   const [checking, setChecking] = useState(false);
   const [statusNote, setStatusNote] = useState('');
 
-  const handleCheckStatus = () => {
+  const handleCheckStatus = async () => {
     if (checking) return;
     setChecking(true);
     setStatusNote('');
 
-    setTimeout(() => {
+    try {
       const url = new URL(window.location.href);
       if (url.searchParams.get('maintenance') === '1') {
         url.searchParams.delete('maintenance');
         window.location.href = url.toString();
         return;
       }
+      const res = await fetch('/api/maintenance', { cache: 'no-store' });
+      if (res.ok) {
+        const data = await res.json();
+        if (!data.enabled) {
+          if (typeof onStatusRefresh === 'function') {
+            onStatusRefresh(data);
+          } else {
+            window.location.reload();
+          }
+          return;
+        }
+      }
+    } catch {
+      // Ignore network errors and show status note
+    } finally {
       setChecking(false);
-      setStatusNote(
-        `Checked at ${new Date().toLocaleTimeString('en-IN', {
-          hour: '2-digit',
-          minute: '2-digit',
-        })} — scheduled maintenance is still in progress. Please check back shortly.`
-      );
-    }, 650);
+    }
+
+    setStatusNote(
+      `Checked at ${new Date().toLocaleTimeString('en-IN', {
+        hour: '2-digit',
+        minute: '2-digit',
+      })} — maintenance is still in progress. Please check back shortly.`
+    );
   };
 
   return (
@@ -88,7 +110,7 @@ export function MaintenancePage() {
 
             <div className="space-y-2">
               <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight text-slate-900 dark:text-white">
-                FeeLedger is Undergoing Scheduled Upgrades
+                {message || 'Under Development or repairing'}
               </h1>
               <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
                 We are rolling out major improvements to the{' '}
@@ -143,9 +165,28 @@ export function MaintenancePage() {
               </a>
             </div>
 
-            <div className="inline-flex items-center gap-1.5 text-xs text-emerald-600 dark:text-emerald-400 font-medium">
-              <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-              <span>Submitted claims preserved</span>
+            <div className="flex flex-wrap items-center gap-3">
+              <div className="inline-flex items-center gap-1.5 text-xs text-emerald-600 dark:text-emerald-400 font-medium">
+                <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                <span>Submitted claims preserved</span>
+              </div>
+              {isAdmin && typeof onOpenAdmin === 'function' ? (
+                <button
+                  type="button"
+                  onClick={onOpenAdmin}
+                  className="text-xs font-semibold text-saffron-600 dark:text-saffron-400 hover:underline"
+                >
+                  Return to Admin Panel
+                </button>
+              ) : typeof onAdminAccess === 'function' ? (
+                <button
+                  type="button"
+                  onClick={onAdminAccess}
+                  className="text-xs text-slate-400 hover:text-slate-600 dark:hover:text-slate-300 underline"
+                >
+                  Admin Access
+                </button>
+              ) : null}
             </div>
           </div>
 

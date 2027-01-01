@@ -5,6 +5,7 @@ import { getAuth } from 'firebase-admin/auth';
 import { getFirestore } from 'firebase-admin/firestore';
 import { isTfwPetitioner } from '../../src/constants/feeTables.js';
 import { isAdminRole, isFounderRole } from '../../src/constants/roles.js';
+import { formatDateDdMmYyyy } from '../../src/utils/dateFormat.js';
 
 function loadServiceAccountCredential() {
   // 1. Prefer local git-ignored service-account JSON file if present (avoids .env escaping issues)
@@ -210,10 +211,10 @@ export function normalizePetitionerRecord(data = {}) {
     address: String(
       data.address || data.Address || data.addressDetails?.full || data.addressDetails?.street || ''
     ).trim(),
-    dob: String(data.dob || data['Date of Birth'] || data.dateOfBirth || '').trim(),
-    dateOfAdmission: String(
+    dob: formatDateDdMmYyyy(data.dob || data['Date of Birth'] || data.dateOfBirth || ''),
+    dateOfAdmission: formatDateDdMmYyyy(
       data.dateOfAdmission || data.admissionDate || data['Date of Admission'] || ''
-    ).trim(),
+    ),
     caseSerialNumber: data.caseSerialNumber || data.serialNumber || '',
   };
 }

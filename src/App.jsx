@@ -27,6 +27,15 @@ export default function App() {
   const [tab, setTab] = useState('calculator');
   const [adminVisited, setAdminVisited] = useState(false);
   const claimNeedsRefreshRef = React.useRef(false);
+  const [maintenanceLoading, setMaintenanceLoading] = useState(true);
+  const [remoteMaintenance, setRemoteMaintenance] = useState({
+    enabled: false,
+    message: 'Under Development or repairing',
+  });
+  const [allowAdminLogin, setAllowAdminLogin] = useState(() =>
+    typeof window !== 'undefined' &&
+    new URLSearchParams(window.location.search).get('admin') === '1'
+  );
 
   const toggleTheme = () => {
     const next = !dark;
@@ -81,6 +90,26 @@ export default function App() {
   };
 
   useEffect(() => {
+    let active = true;
+    fetch('/api/maintenance', { cache: 'no-store' })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!active || !data) return;
+        setRemoteMaintenance({
+          enabled: Boolean(data.enabled),
+          message: data.message || 'Under Development or repairing',
+        });
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (active) setMaintenanceLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
     if (!isFirebaseConfigured) {
       setAuthLoading(false);
       return;
@@ -130,14 +159,19 @@ export default function App() {
     });
   }, []);
 
-  const isMaintenance =
+  const envOrQueryMaintenance =
     import.meta.env.VITE_MAINTENANCE_MODE === 'true' ||
     (typeof window !== 'undefined' &&
       new URLSearchParams(window.location.search).get('maintenance') === '1');
 
   const role = resolveAdminRole(petitioner, firebaseUser);
   const isAdmin = role === 'founder' || role === 'admin';
-  const isAdminView = Boolean(firebaseUser && !isMaintenance && tab === 'admin' && isAdmin);
+  const isMaintenance =
+    envOrQueryMaintenance ||
+    (remoteMaintenance.enabled &&
+      !(isAdmin && tab === 'admin') &&
+      !(!firebaseUser && allowAdminLogin));
+  const isAdminView = Boolean(firebaseUser && !envOrQueryMaintenance && tab === 'admin' && isAdmin);
   const containerWidthClass = isAdminView ? 'max-w-[1400px]' : 'max-w-5xl';
 
   return (
@@ -166,7 +200,7 @@ export default function App() {
           </div>
 
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-            {isAdmin && !isMaintenance && (
+            {isAdmin && !envOrQueryMaintenance && (
               <div className="flex items-center bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-0.5">
                 <button
                   type="button"
@@ -215,7 +249,7 @@ export default function App() {
               {dark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
             </button>
 
-            {firebaseUser && !isMaintenance && (
+            {firebaseUser && !envOrQueryMaintenance && (
               <button
                 type="button"
                 onClick={() => signOut(auth)}
@@ -236,7 +270,18 @@ export default function App() {
         }`}
       >
         {isMaintenance ? (
-          <MaintenancePage />
+          <MaintenancePage
+            message={remoteMaintenance.message}
+            isAdmin={isAdmin}
+            onOpenAdmin={() => setTab('admin')}
+            onStatusRefresh={(data) =>
+              setRemoteMaintenance({
+                enabled: Boolean(data?.enabled),
+                message: data?.message || 'Under Development or repairing',
+              })
+            }
+            onAdminAccess={!envOrQueryMaintenance ? () => setAllowAdminLogin(true) : undefined}
+          />
         ) : !isFirebaseConfigured ? (
           <div className="max-w-lg mx-auto mt-10 p-6 rounded-2xl border border-amber-500/40 bg-amber-500/10 text-sm">
             <h2 className="font-bold text-base mb-1">Firebase Config Missing</h2>
@@ -245,20 +290,41 @@ export default function App() {
               <code>VITE_FIREBASE_APP_ID</code> in your <code>.env</code> or Vercel Environment Variables.
             </p>
           </div>
-        ) : authLoading ? (
+        ) : authLoading || maintenanceLoading ? (
           <div className="space-y-4 animate-pulse" aria-label="Loading session">
             <div className="h-16 rounded-xl bg-slate-200/70 dark:bg-slate-800/60" />
             <div className="h-20 rounded-xl bg-slate-200/70 dark:bg-slate-800/60" />
             <div className="h-64 rounded-xl bg-slate-200/70 dark:bg-slate-800/60" />
           </div>
         ) : !firebaseUser ? (
-          <LoginCard />
+          <>
+            {remoteMaintenance.enabled && allowAdminLogin && (
+              <div className="max-w-md mx-auto mb-4 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-800 dark:text-amber-200 flex items-center justify-between gap-2">
+                <span>Maintenance Window is ON — Admin sign-in only</span>
+                <button
+                  type="button"
+                  onClick={() => setAllowAdminLogin(false)}
+                  className="font-semibold underline shrink-0"
+                >
+                  Back
+                </button>
+              </div>
+            )}
+            <LoginCard />
+          </>
         ) : (
           <>
             {isAdmin && (adminVisited || tab === 'admin') && (
               <div className={tab === 'admin' ? '' : 'hidden'}>
                 <AdminLedger
                   isFounder={role === 'founder'}
+                  maintenanceEnabled={remoteMaintenance.enabled}
+                  onMaintenanceChange={(enabled, message) =>
+                    setRemoteMaintenance({
+                      enabled: Boolean(enabled),
+                      message: message || 'Under Development or repairing',
+                    })
+                  }
                   onClaimsMutated={() => {
                     claimNeedsRefreshRef.current = true;
                   }}

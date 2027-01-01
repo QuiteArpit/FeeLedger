@@ -7,6 +7,7 @@ import {
   normalizePetitionerRecord,
   verifyBearerToken,
 } from '../_lib/firebaseAdmin.js';
+import { formatDateDdMmYyyy } from '../../src/utils/dateFormat.js';
 
 const VALID_UID = /^[A-Za-z0-9_-]{1,128}$/;
 
@@ -53,8 +54,8 @@ export async function enrichClaimsWithPetitionerInfo(db, claims) {
       caseSerialNumber: c.caseSerialNumber || rec?.caseSerialNumber || '',
       collegeName,
       address,
-      dob: c.dob || rec?.dob || '',
-      dateOfAdmission: c.dateOfAdmission || rec?.dateOfAdmission || '',
+      dob: formatDateDdMmYyyy(c.dob || rec?.dob || ''),
+      dateOfAdmission: formatDateDdMmYyyy(c.dateOfAdmission || rec?.dateOfAdmission || ''),
     };
   });
 }
